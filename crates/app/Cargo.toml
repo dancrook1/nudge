@@ -7,3 +7,9 @@ publish.workspace = true
 [dependencies]
 nudge-core.workspace = true
 jiff.workspace = true
+gpui = "0.3"
+# font-kit is the macOS text backend. runtime_shaders compiles Metal shaders at
+# launch, so building needs no full Xcode install.
+gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders"] }
+unicode-segmentation = "1.14.0"
+

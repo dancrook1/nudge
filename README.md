@@ -1,0 +1,80 @@
+# Nudge
+
+A small, fast task list for macOS that your agents can write to. Agents add
+tasks and reminders through a local MCP server, and Nudge sends a macOS
+notification when each one is due.
+
+Rust, [GPUI](https://gpui.rs) and SQLite. No accounts and no network.
+
+## Build and run
+
+```sh
+./scripts/bundle.sh          # builds target/Nudge.app
+open target/Nudge.app
+```
+
+Reminders only fire while Nudge is running. Closing the window keeps it
+running. Press ⌘Q to quit. To start it at login, add it in System Settings,
+under General > Login Items.
+
+The project pins Rust 1.100.1 in `rust-toolchain.toml`. rustup installs it on
+first build.
+
+## Connect your agents
+
+The MCP server is the `nudge-mcp` binary inside the bundle. It speaks stdio.
+
+Claude Code:
+
+```sh
+claude mcp add --scope user nudge -- "$PWD/target/Nudge.app/Contents/MacOS/nudge-mcp"
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.nudge]
+command = "/path/to/Nudge.app/Contents/MacOS/nudge-mcp"
+```
+
+Tools:
+
+| Tool | Does |
+| --- | --- |
+| `add_task` | Adds a task. `remind_at` takes `in 30m`, `3pm`, `tomorrow 9am`, `fri 2pm`, or ISO 8601. |
+| `list_tasks` | Open tasks, soonest first. `done: true` for finished ones. |
+| `update_task` | Changes the title, notes or reminder. `remind_at: "none"` clears it. |
+| `complete_task` | Marks a task done. |
+
+Nudge records which agent added each task, using the client name the agent
+sends when it connects, and shows it on the row.
+
+## Keys
+
+| Where | Key | Does |
+| --- | --- | --- |
+| Anywhere | ⌘N | Focus quick add |
+| Quick add | ⏎ | Add. End the text with a time to set a reminder. |
+| Quick add | ↓ or esc | Go to the list |
+| List | j k or ↑ ↓ | Move |
+| List | x or space | Done or undone |
+| List | s | Snooze: 1 to 4 for presets, t to type a time |
+| List | ⏎ | Edit. A time at the end reschedules. |
+| List | ⌘⌫ | Delete |
+| List | n or / | Quick add |
+
+## Data
+
+`~/Library/Application Support/Nudge/nudge.db`. Set `NUDGE_DB` to use another
+file, which is how the tests and experiments stay off your real list.
+
+## Layout
+
+- `crates/core` holds the task model, the SQLite store and the time grammar. The app and the MCP server share it.
+- `crates/mcp` is the stdio MCP server.
+- `crates/app` is the GPUI app. `input.rs` is a port of GPUI's text input example.
+
+The app and the MCP server never talk directly. Both write the same SQLite
+file. The app polls SQLite's `data_version` once a second to see agent writes.
+It fires reminders with a single `UPDATE … RETURNING`, so a reminder can't fire
+twice.
