@@ -1,0 +1,104 @@
+//! Tasks, reminders and their SQLite store. Shared by the app and the MCP server,
+//! which talk to each other only through the database file.
+
+mod store;
+mod when;
+
+pub use store::{Edit, Error, Store};
+pub use when::{describe, parse_when, split_quick_add};
+
+use jiff::Timestamp;
+use std::fmt;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TaskId(pub i64);
+
+impl fmt::Display for TaskId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// A trimmed, non-empty task title.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Title(String);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct EmptyTitle;
+
+impl fmt::Display for EmptyTitle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("title cannot be empty")
+    }
+}
+
+impl std::error::Error for EmptyTitle {}
+
+impl Title {
+    pub fn parse(raw: &str) -> Result<Self, EmptyTitle> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            Err(EmptyTitle)
+        } else {
+            Ok(Self(trimmed.to_owned()))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reminder {
+    None,
+    /// Will notify at this time.
+    Pending(Timestamp),
+    /// Already notified. Kept so the task still reads as overdue.
+    Fired(Timestamp),
+}
+
+impl Reminder {
+    pub fn at(self) -> Option<Timestamp> {
+        match self {
+            Reminder::None => None,
+            Reminder::Pending(at) | Reminder::Fired(at) => Some(at),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Author {
+    You,
+    Agent(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Task {
+    pub id: TaskId,
+    pub title: Title,
+    pub notes: String,
+    pub reminder: Reminder,
+    pub done_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub author: Author,
+}
+
+impl Task {
+    pub fn is_done(&self) -> bool {
+        self.done_at.is_some()
+    }
+}
+
+pub struct NewTask {
+    pub title: Title,
+    pub notes: String,
+    pub remind_at: Option<Timestamp>,
+    pub author: Author,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    Open,
+    Done,
+}

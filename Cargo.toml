@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/mcp", "crates/app"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[workspace.dependencies]
+nudge-core = { path = "crates/core" }
+jiff = "1.1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+dirs = "7"
