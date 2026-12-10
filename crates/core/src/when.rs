@@ -24,24 +24,45 @@ pub fn parse_when(input: &str, now: &ZonedDateTime) -> Option<ZonedDateTime> {
     parse_relative(&tokens, now).or_else(|| parse_day_time(&tokens, now))
 }
 
-/// Splits "Call Sam tomorrow 3pm" into ("Call Sam", tomorrow 3pm) by taking the
-/// longest trailing phrase that parses. The title must keep at least one word.
-pub fn split_quick_add(input: &str, now: &ZonedDateTime) -> (String, Option<ZonedDateTime>) {
-    let words: Vec<&str> = input.split_whitespace().collect();
+pub struct QuickAdd {
+    pub title: String,
+    pub at: Option<ZonedDateTime>,
+    /// Byte offset in the input where the time phrase starts.
+    pub phrase_start: Option<usize>,
+}
+
+/// Splits "Call Sam tomorrow 3pm" into "Call Sam" and tomorrow 3pm by taking
+/// the longest trailing phrase that parses. The title must keep at least one word.
+pub fn split_quick_add(input: &str, now: &ZonedDateTime) -> QuickAdd {
+    let words: Vec<(usize, &str)> = input
+        .split_whitespace()
+        .map(|w| (w.as_ptr() as usize - input.as_ptr() as usize, w))
+        .collect();
+    let join = |ws: &[(usize, &str)]| ws.iter().map(|(_, w)| *w).collect::<Vec<_>>().join(" ");
     let longest = words.len().saturating_sub(1).min(5);
     for take in (1..=longest).rev() {
         let (title, phrase) = words.split_at(words.len() - take);
-        if let Some(at) = parse_when(&phrase.join(" "), now) {
-            return (title.join(" "), Some(at));
+        if let Some(at) = parse_when(&join(phrase), now) {
+            return QuickAdd {
+                title: join(title),
+                at: Some(at),
+                phrase_start: Some(phrase[0].0),
+            };
         }
     }
-    (words.join(" "), None)
+    QuickAdd {
+        title: join(&words),
+        at: None,
+        phrase_start: None,
+    }
 }
 
 /// "in 25m", "Today 3pm", "Tomorrow 9:30am", "Fri 2pm", "24 Dec 9am".
 pub fn describe(at: Timestamp, now: &ZonedDateTime) -> String {
-    let mins = at.duration_since(now.timestamp()).as_mins();
-    if (1..60).contains(&mins) {
+    // Round up, so a reminder 59.5 minutes away never reads as "in 59m".
+    let secs = at.duration_since(now.timestamp()).as_secs();
+    let mins = (secs + 59).div_euclid(60);
+    if secs > 0 && mins < 60 {
         return format!("in {mins}m");
     }
     let at = at.to_zoned_datetime(now.time_zone().clone());
@@ -181,12 +202,18 @@ fn parse_day_time(tokens: &[&str], now: &ZonedDateTime) -> Option<ZonedDateTime>
 
     let today = now.date();
     let at = |date: civil::Date, (h, m): (i8, i8)| {
-        date.at(h, m, 0, 0).to_zoned_datetime(now.time_zone().clone()).ok()
+        date.at(h, m, 0, 0)
+            .to_zoned_datetime(now.time_zone().clone())
+            .ok()
     };
     let result = match (day, time) {
         (None, Some(time)) => {
             let candidate = at(today, time)?;
-            if candidate > *now { candidate } else { at(today.tomorrow().ok()?, time)? }
+            if candidate > *now {
+                candidate
+            } else {
+                at(today.tomorrow().ok()?, time)?
+            }
         }
         (Some(day), time) => {
             let (date, default) = match day {
@@ -245,22 +272,55 @@ mod tests {
     #[test]
     fn quick_add_takes_the_trailing_time_phrase() {
         let split = |s: &str| {
-            let (title, at) = split_quick_add(s, &now());
-            (title, at.map(|z| z.strftime("%a %H:%M").to_string()))
+            let q = split_quick_add(s, &now());
+            (q.title, q.at.map(|z| z.strftime("%a %H:%M").to_string()))
         };
-        assert_eq!(split("Call Sam tomorrow 3pm"), ("Call Sam".into(), Some("Fri 15:00".into())));
-        assert_eq!(split("Ship it in 2h"), ("Ship it".into(), Some("Thu 16:30".into())));
+        assert_eq!(
+            split("Call Sam tomorrow 3pm"),
+            ("Call Sam".into(), Some("Fri 15:00".into()))
+        );
+        assert_eq!(
+            split("Ship it in 2h"),
+            ("Ship it".into(), Some("Thu 16:30".into()))
+        );
         assert_eq!(split("Read chapter 3"), ("Read chapter 3".into(), None));
-        assert_eq!(split("tomorrow"), ("tomorrow".into(), None), "title keeps a word");
+        assert_eq!(
+            split("tomorrow"),
+            ("tomorrow".into(), None),
+            "title keeps a word"
+        );
+        assert_eq!(
+            split_quick_add("Call  Sam  at 3pm", &now()).phrase_start,
+            Some(11)
+        );
     }
 
     #[test]
     fn describes_times_relative_to_now() {
         let at = |s: &str| s.parse::<ZonedDateTime>().unwrap().timestamp();
-        assert_eq!(describe(at("2026-12-10T14:55[Europe/London]"), &now()), "in 25m");
-        assert_eq!(describe(at("2026-12-10T18:00[Europe/London]"), &now()), "Today 6pm");
-        assert_eq!(describe(at("2026-12-11T09:30[Europe/London]"), &now()), "Tomorrow 9:30am");
-        assert_eq!(describe(at("2026-12-14T12:00[Europe/London]"), &now()), "Mon 12pm");
-        assert_eq!(describe(at("2026-12-24T09:00[Europe/London]"), &now()), "24 Dec 9am");
+        assert_eq!(
+            describe(at("2026-12-10T14:55[Europe/London]"), &now()),
+            "in 25m"
+        );
+        assert_eq!(
+            describe(at("2026-12-10T14:30:20[Europe/London]"), &now()),
+            "in 1m"
+        );
+        assert_eq!(
+            describe(at("2026-12-10T18:00[Europe/London]"), &now()),
+            "Today 6pm"
+        );
+        assert_eq!(
+            describe(at("2026-12-11T09:30[Europe/London]"), &now()),
+            "Tomorrow 9:30am"
+        );
+        assert_eq!(
+            describe(at("2026-12-14T12:00[Europe/London]"), &now()),
+            "Mon 12pm"
+        );
+        assert_eq!(
+            describe(at("2026-12-24T09:00[Europe/London]"), &now()),
+            "24 Dec 9am"
+        );
     }
 }

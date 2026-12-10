@@ -91,7 +91,11 @@ impl From<Task> for TaskOut {
             id: task.id.0,
             title: task.title.as_str().to_owned(),
             notes: task.notes,
-            remind_at: at.map(|at| at.to_zoned_datetime(tz.clone()).strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()),
+            remind_at: at.map(|at| {
+                at.to_zoned_datetime(tz.clone())
+                    .strftime("%Y-%m-%dT%H:%M:%S%:z")
+                    .to_string()
+            }),
             reminder,
             done: task.done_at.is_some(),
             created_by: match task.author {
@@ -113,7 +117,12 @@ fn parse_remind_at(raw: &str) -> Result<Option<Timestamp>, String> {
 
 fn agent_name(peer: &Peer<RoleServer>) -> String {
     peer.peer_info()
-        .map(|info| info.client_info.title.clone().unwrap_or_else(|| info.client_info.name.clone()))
+        .map(|info| {
+            info.client_info
+                .title
+                .clone()
+                .unwrap_or_else(|| info.client_info.name.clone())
+        })
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| "agent".to_owned())
 }
@@ -121,11 +130,20 @@ fn agent_name(peer: &Peer<RoleServer>) -> String {
 #[tool_router]
 impl Nudge {
     fn new(store: Store) -> Self {
-        Self { store: Arc::new(Mutex::new(store)), tool_router: Self::tool_router() }
+        Self {
+            store: Arc::new(Mutex::new(store)),
+            tool_router: Self::tool_router(),
+        }
     }
 
-    fn with_store<T>(&self, f: impl FnOnce(&Store) -> Result<T, nudge_core::Error>) -> Result<T, String> {
-        let store = self.store.lock().map_err(|_| "store lock poisoned".to_owned())?;
+    fn with_store<T>(
+        &self,
+        f: impl FnOnce(&Store) -> Result<T, nudge_core::Error>,
+    ) -> Result<T, String> {
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| "store lock poisoned".to_owned())?;
         f(&store).map_err(|e| e.to_string())
     }
 
@@ -136,7 +154,12 @@ impl Nudge {
         Parameters(args): Parameters<AddTask>,
     ) -> Result<Json<TaskOut>, String> {
         let title = Title::parse(&args.title).map_err(|e| e.to_string())?;
-        let remind_at = args.remind_at.as_deref().map(parse_remind_at).transpose()?.flatten();
+        let remind_at = args
+            .remind_at
+            .as_deref()
+            .map(parse_remind_at)
+            .transpose()?
+            .flatten();
         let new = NewTask {
             title,
             notes: args.notes.unwrap_or_default(),
@@ -146,17 +169,32 @@ impl Nudge {
         self.with_store(|s| s.add(new)).map(|t| Json(t.into()))
     }
 
-    #[tool(description = "List the user's open tasks, soonest reminder first. Set done=true for finished ones.")]
-    async fn list_tasks(&self, Parameters(args): Parameters<ListTasks>) -> Result<Json<TaskList>, String> {
+    #[tool(
+        description = "List the user's open tasks, soonest reminder first. Set done=true for finished ones."
+    )]
+    async fn list_tasks(
+        &self,
+        Parameters(args): Parameters<ListTasks>,
+    ) -> Result<Json<TaskList>, String> {
         let view = if args.done { View::Done } else { View::Open };
         let tasks = self.with_store(|s| s.list(view))?;
-        Ok(Json(TaskList { tasks: tasks.into_iter().map(Into::into).collect() }))
+        Ok(Json(TaskList {
+            tasks: tasks.into_iter().map(Into::into).collect(),
+        }))
     }
 
     #[tool(description = "Change a task's title, notes or reminder time. Use it to snooze.")]
-    async fn update_task(&self, Parameters(args): Parameters<UpdateTask>) -> Result<Json<TaskOut>, String> {
+    async fn update_task(
+        &self,
+        Parameters(args): Parameters<UpdateTask>,
+    ) -> Result<Json<TaskOut>, String> {
         let edit = Edit {
-            title: args.title.as_deref().map(Title::parse).transpose().map_err(|e| e.to_string())?,
+            title: args
+                .title
+                .as_deref()
+                .map(Title::parse)
+                .transpose()
+                .map_err(|e| e.to_string())?,
             notes: args.notes,
             reminder: args.remind_at.as_deref().map(parse_remind_at).transpose()?,
         };
@@ -167,7 +205,10 @@ impl Nudge {
     }
 
     #[tool(description = "Mark a task as done.")]
-    async fn complete_task(&self, Parameters(args): Parameters<TaskRef>) -> Result<Json<TaskOut>, String> {
+    async fn complete_task(
+        &self,
+        Parameters(args): Parameters<TaskRef>,
+    ) -> Result<Json<TaskOut>, String> {
         let id = TaskId(args.id);
         self.with_store(|s| s.set_done(id, true))?
             .map(|t| Json(t.into()))

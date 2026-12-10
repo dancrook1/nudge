@@ -5,7 +5,7 @@ mod store;
 mod when;
 
 pub use store::{Edit, Error, Store};
-pub use when::{describe, parse_when, split_quick_add};
+pub use when::{QuickAdd, describe, parse_when, split_quick_add};
 
 use jiff::Timestamp;
 use std::fmt;

@@ -83,7 +83,7 @@ impl Store {
             Author::You => None,
             Author::Agent(name) => Some(name.as_str()),
         };
-        let row = self.conn.query_row(
+        self.conn.query_row(
             &format!(
                 "INSERT INTO tasks (title, notes, remind_at, created_at, author)
                  VALUES (?1, ?2, ?3, ?4, ?5) RETURNING {COLUMNS}"
@@ -96,8 +96,7 @@ impl Store {
                 author
             ],
             read_row,
-        )?;
-        row
+        )?
     }
 
     pub fn get(&self, id: TaskId) -> Result<Option<Task>> {
@@ -132,10 +131,16 @@ impl Store {
     pub fn edit(&self, id: TaskId, edit: Edit) -> Result<Option<Task>> {
         let tx = self.conn.unchecked_transaction()?;
         if let Some(title) = &edit.title {
-            tx.execute("UPDATE tasks SET title = ?2 WHERE id = ?1", params![id.0, title.as_str()])?;
+            tx.execute(
+                "UPDATE tasks SET title = ?2 WHERE id = ?1",
+                params![id.0, title.as_str()],
+            )?;
         }
         if let Some(notes) = &edit.notes {
-            tx.execute("UPDATE tasks SET notes = ?2 WHERE id = ?1", params![id.0, notes])?;
+            tx.execute(
+                "UPDATE tasks SET notes = ?2 WHERE id = ?1",
+                params![id.0, notes],
+            )?;
         }
         if let Some(at) = edit.reminder {
             // A new time re-arms the reminder.
@@ -150,13 +155,18 @@ impl Store {
 
     pub fn set_done(&self, id: TaskId, done: bool) -> Result<Option<Task>> {
         let done_at = done.then(|| Timestamp::now().as_second());
-        self.conn
-            .execute("UPDATE tasks SET done_at = ?2 WHERE id = ?1", params![id.0, done_at])?;
+        self.conn.execute(
+            "UPDATE tasks SET done_at = ?2 WHERE id = ?1",
+            params![id.0, done_at],
+        )?;
         self.get(id)
     }
 
     pub fn delete(&self, id: TaskId) -> Result<bool> {
-        Ok(self.conn.execute("DELETE FROM tasks WHERE id = ?1", [id.0])? > 0)
+        Ok(self
+            .conn
+            .execute("DELETE FROM tasks WHERE id = ?1", [id.0])?
+            > 0)
     }
 
     /// Marks every open task whose reminder is due as fired, and returns them.
@@ -173,7 +183,9 @@ impl Store {
 
     /// Changes whenever another connection commits. Cheap enough to poll.
     pub fn version(&self) -> Result<i64> {
-        Ok(self.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?)
+        Ok(self
+            .conn
+            .query_row("PRAGMA data_version", [], |r| r.get(0))?)
     }
 }
 
@@ -263,8 +275,14 @@ mod tests {
 
         let fired = a.take_due(Timestamp::now()).unwrap();
         assert_eq!(fired.len(), 1);
-        assert_eq!(fired[0].reminder, Reminder::Fired(Timestamp::from_second(past.as_second()).unwrap()));
-        assert!(b.take_due(Timestamp::now()).unwrap().is_empty(), "second caller sees nothing");
+        assert_eq!(
+            fired[0].reminder,
+            Reminder::Fired(Timestamp::from_second(past.as_second()).unwrap())
+        );
+        assert!(
+            b.take_due(Timestamp::now()).unwrap().is_empty(),
+            "second caller sees nothing"
+        );
     }
 
     #[test]
@@ -276,8 +294,19 @@ mod tests {
         s.set_done(done.id, true).unwrap();
 
         assert_eq!(s.take_due(Timestamp::now()).unwrap().len(), 1);
-        s.edit(t.id, Edit { reminder: Some(Some(past)), ..Edit::default() }).unwrap();
-        assert_eq!(s.take_due(Timestamp::now()).unwrap()[0].id, t.id, "snoozed task fires again");
+        s.edit(
+            t.id,
+            Edit {
+                reminder: Some(Some(past)),
+                ..Edit::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            s.take_due(Timestamp::now()).unwrap()[0].id,
+            t.id,
+            "snoozed task fires again"
+        );
     }
 
     #[test]
