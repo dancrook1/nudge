@@ -32,8 +32,7 @@ pub struct QuickAdd {
 }
 
 /// Splits "Call Sam tomorrow 3pm" into "Call Sam" and tomorrow 3pm by taking
-/// the longest trailing phrase that parses. The title must keep at least one word,
-/// and a time is never split from its day, so "today 9am" at noon stays title text.
+/// the longest trailing phrase that parses. The title must keep at least one word.
 pub fn split_quick_add(input: &str, now: &ZonedDateTime) -> QuickAdd {
     let words: Vec<(usize, &str)> = input
         .split_whitespace()
@@ -43,12 +42,6 @@ pub fn split_quick_add(input: &str, now: &ZonedDateTime) -> QuickAdd {
     let longest = words.len().saturating_sub(1).min(5);
     for take in (1..=longest).rev() {
         let (title, phrase) = words.split_at(words.len() - take);
-        if title
-            .last()
-            .is_some_and(|(_, w)| parse_day(&w.to_lowercase()).is_some())
-        {
-            continue;
-        }
         if let Some(at) = parse_when(&join(phrase), now) {
             return QuickAdd {
                 title: join(title),
@@ -226,6 +219,9 @@ fn parse_day_time(tokens: &[&str], now: &ZonedDateTime) -> Option<ZonedDateTime>
             }
         }
         (Some(day), time) => {
+            // A day with a time is taken as written, even if already past, so
+            // "today 9am" at noon never loses "today" and becomes tomorrow.
+            let explicit = time.is_some();
             let time = time.unwrap_or(match day {
                 Day::Tonight => (20, 0),
                 _ => (DEFAULT_HOUR, 0),
@@ -239,11 +235,15 @@ fn parse_day_time(tokens: &[&str], now: &ZonedDateTime) -> Option<ZonedDateTime>
                 }
                 Day::Next(weekday) => today.nth_weekday(1, weekday).ok()?,
             };
-            at(date, time)?
+            let result = at(date, time)?;
+            if !explicit && result <= *now {
+                return None;
+            }
+            result
         }
         (None, None) => return None,
     };
-    (result > *now).then_some(result)
+    Some(result)
 }
 
 #[cfg(test)]
@@ -280,7 +280,8 @@ mod tests {
             ("in 999999999 hours", None),
             ("mon 2pm", Some("Mon 14 14:00")),
             ("2026-12-24T09:00", Some("Thu 24 09:00")),
-            ("today 9am", None),
+            ("today 9am", Some("Thu 10 09:00")),
+            ("today", None),
             ("3", None),
             ("in 0m", None),
             ("banana", None),
@@ -310,9 +311,13 @@ mod tests {
             ("Bump deps to 1.23".into(), None)
         );
         assert_eq!(
-            split("Call Sam today 9am"),
-            ("Call Sam today 9am".into(), None),
+            split("Call Sam today at 9am"),
+            ("Call Sam".into(), Some("Thu 09:00".into())),
             "a past time is not moved to tomorrow"
+        );
+        assert_eq!(
+            split("Review plans for tomorrow in 2h"),
+            ("Review plans for tomorrow".into(), Some("Thu 16:30".into()))
         );
         assert_eq!(
             split("tomorrow"),

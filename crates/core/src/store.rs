@@ -73,7 +73,16 @@ impl Store {
         let conn = Connection::open(path)?;
         // The app and any number of MCP processes share this file.
         conn.busy_timeout(Duration::from_secs(3))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        // Switching a new file to WAL can return SQLITE_BUSY without waiting
+        // when two processes create it at once, so retry briefly.
+        let mut attempts = 0;
+        while let Err(e) = conn.pragma_update(None, "journal_mode", "WAL") {
+            attempts += 1;
+            if attempts == 50 || e.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy) {
+                return Err(e.into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         migrate(&conn)?;
         Ok(Self { conn })
     }
@@ -193,7 +202,7 @@ fn migrate(conn: &Connection) -> Result<()> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version < 1 {
         conn.execute_batch(
-            "BEGIN;
+            "BEGIN IMMEDIATE;
              CREATE TABLE IF NOT EXISTS tasks (
                  -- AUTOINCREMENT: a banner or an agent may hold an old id after a delete.
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -326,5 +335,22 @@ mod tests {
         b.add(new("from an agent", None)).unwrap();
         assert_ne!(a.version().unwrap(), before);
         assert_eq!(a.list(View::Open).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn processes_can_create_the_database_at_the_same_time() {
+        let dir = tempfile::tempdir().unwrap();
+        for round in 0..200 {
+            let path = dir.path().join(format!("{round}.db"));
+            let opens: Vec<_> = (0..4)
+                .map(|_| {
+                    let path = path.clone();
+                    std::thread::spawn(move || Store::open(&path).map(drop))
+                })
+                .collect();
+            for open in opens {
+                open.join().unwrap().unwrap();
+            }
+        }
     }
 }
