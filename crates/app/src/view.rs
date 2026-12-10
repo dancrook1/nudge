@@ -181,9 +181,11 @@ impl NudgeView {
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = ZonedDateTime::now();
         let new_minute = now.minute() != self.now.minute();
+        // After midnight, yesterday's finished tasks leave "Done today".
+        let new_day = now.date() != self.now.date();
         self.now = now;
         match self.store.version() {
-            Ok(version) if version != self.version => {
+            Ok(version) if version != self.version || new_day => {
                 self.version = version;
                 self.reload();
                 cx.notify();
@@ -410,11 +412,15 @@ impl NudgeView {
         cx.notify();
     }
 
-    /// Digits and "t" only mean something while the snooze strip is open.
+    /// Digits and "t" only mean something while the snooze strip is open and
+    /// the list has focus, so typing into quick add never snoozes.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let RowMode::Snoozing(id) = self.row_mode else {
             return;
         };
+        if !self.list_focus.is_focused(window) || event.keystroke.modifiers.modified() {
+            return;
+        }
         let key = event.keystroke.key.as_str();
         if let Some((_, _, phrase)) = SNOOZE.iter().find(|(k, _, _)| *k == key) {
             self.reschedule(id, phrase, cx);
@@ -500,6 +506,15 @@ impl NudgeView {
                 cx.notify();
             }
             (InputEvent::Submit, Field::Title) => {
+                // Saving untouched text must not reparse a title like "Call Sam tomorrow".
+                if self
+                    .tasks
+                    .iter()
+                    .any(|t| t.id == id && t.title.as_str() == text)
+                {
+                    self.focus_list(window, cx);
+                    return;
+                }
                 let parsed = split_quick_add(&text, &now);
                 let Ok(title) = Title::parse(&parsed.title) else {
                     return;

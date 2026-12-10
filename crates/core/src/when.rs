@@ -32,7 +32,8 @@ pub struct QuickAdd {
 }
 
 /// Splits "Call Sam tomorrow 3pm" into "Call Sam" and tomorrow 3pm by taking
-/// the longest trailing phrase that parses. The title must keep at least one word.
+/// the longest trailing phrase that parses. The title must keep at least one word,
+/// and a time is never split from its day, so "today 9am" at noon stays title text.
 pub fn split_quick_add(input: &str, now: &ZonedDateTime) -> QuickAdd {
     let words: Vec<(usize, &str)> = input
         .split_whitespace()
@@ -42,6 +43,12 @@ pub fn split_quick_add(input: &str, now: &ZonedDateTime) -> QuickAdd {
     let longest = words.len().saturating_sub(1).min(5);
     for take in (1..=longest).rev() {
         let (title, phrase) = words.split_at(words.len() - take);
+        if title
+            .last()
+            .is_some_and(|(_, w)| parse_day(&w.to_lowercase()).is_some())
+        {
+            continue;
+        }
         if let Some(at) = parse_when(&join(phrase), now) {
             return QuickAdd {
                 title: join(title),
@@ -114,12 +121,13 @@ fn parse_relative(tokens: &[&str], now: &ZonedDateTime) -> Option<ZonedDateTime>
     let digits = joined.chars().take_while(char::is_ascii_digit).count();
     let amount: i64 = joined[..digits].parse().ok()?;
     let span = match &joined[digits..] {
-        "m" | "min" | "mins" | "minute" | "minutes" => Span::new().minutes(amount),
-        "h" | "hr" | "hrs" | "hour" | "hours" => Span::new().hours(amount),
-        "d" | "day" | "days" => Span::new().days(amount),
-        "w" | "wk" | "week" | "weeks" => Span::new().weeks(amount),
+        "m" | "min" | "mins" | "minute" | "minutes" => Span::new().try_minutes(amount),
+        "h" | "hr" | "hrs" | "hour" | "hours" => Span::new().try_hours(amount),
+        "d" | "day" | "days" => Span::new().try_days(amount),
+        "w" | "wk" | "week" | "weeks" => Span::new().try_weeks(amount),
         _ => return None,
-    };
+    }
+    .ok()?;
     if amount == 0 {
         return None;
     }
@@ -151,6 +159,7 @@ fn parse_day(token: &str) -> Option<Day> {
 }
 
 /// Hour and minute. Needs am/pm, a colon, or a named part of the day.
+/// "3.30pm" works, but a bare "1.23" stays a version number.
 fn parse_time(token: &str) -> Option<(i8, i8)> {
     match token {
         "noon" => return Some((12, 0)),
@@ -167,7 +176,8 @@ fn parse_time(token: &str) -> Option<(i8, i8)> {
     } else {
         (token, None)
     };
-    let (h, m) = match clock.split_once([':', '.']) {
+    let separators: &[char] = if pm.is_some() { &[':', '.'] } else { &[':'] };
+    let (h, m) = match clock.split_once(separators) {
         Some((h, m)) if m.len() == 2 => (h.parse::<i8>().ok()?, m.parse::<i8>().ok()?),
         None if pm.is_some() => (clock.parse::<i8>().ok()?, 0),
         _ => return None,
@@ -216,13 +226,20 @@ fn parse_day_time(tokens: &[&str], now: &ZonedDateTime) -> Option<ZonedDateTime>
             }
         }
         (Some(day), time) => {
-            let (date, default) = match day {
-                Day::Today => (today, (DEFAULT_HOUR, 0)),
-                Day::Tonight => (today, (20, 0)),
-                Day::Tomorrow => (today.tomorrow().ok()?, (DEFAULT_HOUR, 0)),
-                Day::Next(weekday) => (today.nth_weekday(1, weekday).ok()?, (DEFAULT_HOUR, 0)),
+            let time = time.unwrap_or(match day {
+                Day::Tonight => (20, 0),
+                _ => (DEFAULT_HOUR, 0),
+            });
+            let date = match day {
+                Day::Today | Day::Tonight => today,
+                Day::Tomorrow => today.tomorrow().ok()?,
+                // "fri 2pm" on Friday morning means today.
+                Day::Next(weekday) if today.weekday() == weekday && at(today, time)? > *now => {
+                    today
+                }
+                Day::Next(weekday) => today.nth_weekday(1, weekday).ok()?,
             };
-            at(date, time.unwrap_or(default))?
+            at(date, time)?
         }
         (None, None) => return None,
     };
@@ -257,6 +274,10 @@ mod tests {
             ("tomorrow morning", Some("Fri 11 09:00")),
             ("tonight", Some("Thu 10 20:00")),
             ("thu", Some("Thu 17 09:00")),
+            ("thu 4pm", Some("Thu 10 16:00")),
+            ("3.30pm", Some("Thu 10 15:30")),
+            ("1.23", None),
+            ("in 999999999 hours", None),
             ("mon 2pm", Some("Mon 14 14:00")),
             ("2026-12-24T09:00", Some("Thu 24 09:00")),
             ("today 9am", None),
@@ -284,6 +305,15 @@ mod tests {
             ("Ship it".into(), Some("Thu 16:30".into()))
         );
         assert_eq!(split("Read chapter 3"), ("Read chapter 3".into(), None));
+        assert_eq!(
+            split("Bump deps to 1.23"),
+            ("Bump deps to 1.23".into(), None)
+        );
+        assert_eq!(
+            split("Call Sam today 9am"),
+            ("Call Sam today 9am".into(), None),
+            "a past time is not moved to tomorrow"
+        );
         assert_eq!(
             split("tomorrow"),
             ("tomorrow".into(), None),

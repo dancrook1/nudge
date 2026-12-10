@@ -101,6 +101,7 @@ impl TextInput {
         self.selected_range = self.content.len()..self.content.len();
         self.selection_reversed = false;
         self.marked_range = None;
+        self.highlight = None;
         window.notify_text_input_changed(&self.focus_handle);
         cx.emit(InputEvent::Changed);
         cx.notify();

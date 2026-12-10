@@ -9,7 +9,14 @@ use gpui::{
 use gpui_platform::application;
 use jiff::{Timestamp, ZonedDateTime};
 use nudge_core::{Author, Edit, Store, Task, TaskId, parse_when};
-use std::{rc::Rc, time::Duration};
+use std::{
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use view::NudgeView;
 
 actions!(nudge_app, [Quit]);
@@ -85,8 +92,13 @@ fn open_window(cx: &mut App) {
 /// Fires due reminders for as long as the app runs, window open or not.
 fn start_reminders(store: Rc<Store>, cx: &mut App) {
     let firing = store.clone();
+    let permission_answered = request_notification_permission();
     cx.spawn(async move |cx| {
         loop {
+            if !permission_answered.load(Ordering::Relaxed) {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                continue;
+            }
             match firing.take_due(Timestamp::now()) {
                 Ok(due) if !due.is_empty() => cx.update(|cx| {
                     for task in &due {
@@ -136,6 +148,38 @@ fn start_reminders(store: Rc<Store>, cx: &mut App) {
             eprintln!("nudge: notification action failed: {e}");
         }
     });
+}
+
+/// GPUI asks for permission with the first banner, and macOS drops that banner
+/// while the prompt is open. Asking at launch and holding reminders until the
+/// user answers keeps the first reminder. Overdue tasks still show in the list.
+fn request_notification_permission() -> Arc<AtomicBool> {
+    use objc2_foundation::NSBundle;
+    use objc2_user_notifications::{UNAuthorizationOptions, UNUserNotificationCenter};
+
+    let answered = Arc::new(AtomicBool::new(false));
+    // UserNotifications aborts outside an app bundle, where GPUI posts nothing anyway.
+    if NSBundle::mainBundle().bundleIdentifier().is_none() {
+        answered.store(true, Ordering::Relaxed);
+        return answered;
+    }
+    let flag = answered.clone();
+    // The call can wait on the notification service, so keep it off the UI thread.
+    std::thread::spawn(move || {
+        objc2::rc::autoreleasepool(|_| {
+            let completion = block2::RcBlock::new(
+                move |_granted: objc2::runtime::Bool, _error: *mut objc2_foundation::NSError| {
+                    flag.store(true, Ordering::Relaxed);
+                },
+            );
+            UNUserNotificationCenter::currentNotificationCenter()
+                .requestAuthorizationWithOptions_completionHandler(
+                    UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+                    &completion,
+                );
+        });
+    });
+    answered
 }
 
 fn notification(task: &Task) -> SystemNotification {

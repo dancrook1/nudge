@@ -195,7 +195,8 @@ fn migrate(conn: &Connection) -> Result<()> {
         conn.execute_batch(
             "BEGIN;
              CREATE TABLE IF NOT EXISTS tasks (
-                 id INTEGER PRIMARY KEY,
+                 -- AUTOINCREMENT: a banner or an agent may hold an old id after a delete.
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                  title TEXT NOT NULL CHECK (length(trim(title)) > 0),
                  notes TEXT NOT NULL DEFAULT '',
                  remind_at INTEGER,
@@ -262,6 +263,14 @@ mod tests {
             remind_at,
             author: Author::You,
         }
+    }
+
+    #[test]
+    fn deleted_ids_are_never_reused() {
+        let (_dir, s) = store();
+        let old = s.add(new("old", None)).unwrap().id;
+        s.delete(old).unwrap();
+        assert_ne!(s.add(new("replacement", None)).unwrap().id, old);
     }
 
     #[test]

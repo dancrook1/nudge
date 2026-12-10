@@ -13,3 +13,8 @@ gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders"] }
 unicode-segmentation = "1.14.0"
 
+# Asks for notification permission at launch. GPUI already builds these.
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSBundle", "NSError", "NSString"] }
+objc2-user-notifications = { version = "0.3", features = ["UNUserNotificationCenter", "block2"] }
