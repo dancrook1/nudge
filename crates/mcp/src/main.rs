@@ -20,7 +20,7 @@ Keep titles short and start them with a verb.";
 
 const WHEN_HELP: &str = "When to notify, in the user's local time. Accepts 'in 30m', \
 'in 2 hours', '3pm', '15:30', 'tomorrow', 'tomorrow 9am', 'fri 2pm', 'tonight', \
-'2026-12-24T09:00', or an RFC 3339 timestamp. A time already past fires at once.";
+'2026-12-24T09:00', or an RFC 3339 timestamp. A bare clock time such as '3pm' means its next occurrence. A day with a time such as 'today 3pm' is kept as written and fires at once if already past.";
 
 #[derive(Clone)]
 struct Nudge {
