@@ -1,7 +1,7 @@
-use crate::{Author, NewTask, Reminder, Task, TaskId, Title, View};
+use crate::{Author, NewTask, Reminder, Step, StepId, Task, TaskId, Title, View};
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use std::{fmt, path::Path, path::PathBuf, time::Duration};
+use std::{collections::HashMap, fmt, path::Path, path::PathBuf, time::Duration};
 
 #[derive(Debug)]
 pub enum Error {
@@ -49,6 +49,7 @@ pub struct Store {
 }
 
 const COLUMNS: &str = "id, title, notes, remind_at, fired, done_at, created_at, author";
+const STEP_COLUMNS: &str = "id, task_id, title, done";
 
 impl Store {
     /// `NUDGE_DB` wins, so tests and experiments never touch the real list.
@@ -73,6 +74,8 @@ impl Store {
         let conn = Connection::open(path)?;
         // The app and any number of MCP processes share this file.
         conn.busy_timeout(Duration::from_secs(3))?;
+        // Deleting a task deletes its steps.
+        conn.pragma_update(None, "foreign_keys", true)?;
         // Switching a new file to WAL can return SQLITE_BUSY without waiting
         // when two processes create it at once, so retry briefly.
         let mut attempts = 0;
@@ -92,11 +95,10 @@ impl Store {
             Author::You => None,
             Author::Agent(name) => Some(name.as_str()),
         };
-        self.conn.query_row(
-            &format!(
-                "INSERT INTO tasks (title, notes, remind_at, created_at, author)
-                 VALUES (?1, ?2, ?3, ?4, ?5) RETURNING {COLUMNS}"
-            ),
+        let tx = self.conn.unchecked_transaction()?;
+        let id: i64 = tx.query_row(
+            "INSERT INTO tasks (title, notes, remind_at, created_at, author)
+             VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id",
             params![
                 new.title.as_str(),
                 new.notes,
@@ -104,19 +106,30 @@ impl Store {
                 Timestamp::now().as_second(),
                 author
             ],
-            read_row,
-        )?
+            |r| r.get(0),
+        )?;
+        for step in &new.steps {
+            tx.execute(
+                "INSERT INTO steps (task_id, title) VALUES (?1, ?2)",
+                params![id, step.as_str()],
+            )?;
+        }
+        tx.commit()?;
+        self.get(TaskId(id))?
+            .ok_or_else(|| Error::Corrupt(format!("task {id} vanished after insert")))
     }
 
     pub fn get(&self, id: TaskId) -> Result<Option<Task>> {
-        self.conn
+        let task = self
+            .conn
             .query_row(
                 &format!("SELECT {COLUMNS} FROM tasks WHERE id = ?1"),
                 [id.0],
                 read_row,
             )
             .optional()?
-            .transpose()
+            .transpose()?;
+        Ok(self.with_steps(task.into_iter().collect())?.pop())
     }
 
     /// Open tasks come soonest reminder first, then the newest unscheduled.
@@ -134,7 +147,7 @@ impl Store {
         };
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([], read_row)?;
-        rows.map(|row| row?).collect()
+        self.with_steps(rows.map(|row| row?).collect::<Result<_>>()?)
     }
 
     pub fn edit(&self, id: TaskId, edit: Edit) -> Result<Option<Task>> {
@@ -187,7 +200,74 @@ impl Store {
              RETURNING {COLUMNS}"
         ))?;
         let rows = stmt.query_map([now.as_second()], read_row)?;
-        rows.map(|row| row?).collect()
+        self.with_steps(rows.map(|row| row?).collect::<Result<_>>()?)
+    }
+
+    /// `None` when the task is gone.
+    pub fn add_step(&self, task: TaskId, title: Title) -> Result<Option<Step>> {
+        self.conn
+            .query_row(
+                &format!(
+                    "INSERT INTO steps (task_id, title) SELECT id, ?2 FROM tasks WHERE id = ?1
+                     RETURNING {STEP_COLUMNS}"
+                ),
+                params![task.0, title.as_str()],
+                read_step,
+            )
+            .optional()?
+            .transpose()
+    }
+
+    pub fn rename_step(&self, id: StepId, title: Title) -> Result<Option<Step>> {
+        self.update_step(id, "title = ?2", title.as_str())
+    }
+
+    pub fn set_step_done(&self, id: StepId, done: bool) -> Result<Option<Step>> {
+        self.update_step(id, "done = ?2", done)
+    }
+
+    pub fn delete_step(&self, id: StepId) -> Result<bool> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM steps WHERE id = ?1", [id.0])?
+            > 0)
+    }
+
+    fn update_step(
+        &self,
+        id: StepId,
+        set: &str,
+        value: impl rusqlite::ToSql,
+    ) -> Result<Option<Step>> {
+        self.conn
+            .query_row(
+                &format!("UPDATE steps SET {set} WHERE id = ?1 RETURNING {STEP_COLUMNS}"),
+                params![id.0, value],
+                read_step,
+            )
+            .optional()?
+            .transpose()
+    }
+
+    /// Fills in each task's steps with one query.
+    fn with_steps(&self, mut tasks: Vec<Task>) -> Result<Vec<Task>> {
+        if tasks.is_empty() {
+            return Ok(tasks);
+        }
+        let ids: Vec<String> = tasks.iter().map(|t| t.id.0.to_string()).collect();
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {STEP_COLUMNS} FROM steps WHERE task_id IN ({}) ORDER BY id",
+            ids.join(",")
+        ))?;
+        let mut by_task: HashMap<TaskId, Vec<Step>> = HashMap::new();
+        for step in stmt.query_map([], read_step)? {
+            let step = step??;
+            by_task.entry(step.task).or_default().push(step);
+        }
+        for task in &mut tasks {
+            task.steps = by_task.remove(&task.id).unwrap_or_default();
+        }
+        Ok(tasks)
     }
 
     /// Changes whenever another connection commits. Cheap enough to poll.
@@ -217,6 +297,20 @@ fn migrate(conn: &Connection) -> Result<()> {
              );
              CREATE INDEX IF NOT EXISTS tasks_due ON tasks (remind_at) WHERE fired = 0 AND done_at IS NULL;
              PRAGMA user_version = 1;
+             COMMIT;",
+        )?;
+    }
+    if version < 2 {
+        conn.execute_batch(
+            "BEGIN IMMEDIATE;
+             CREATE TABLE IF NOT EXISTS steps (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 task_id INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+                 title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+                 done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
+             );
+             CREATE INDEX IF NOT EXISTS steps_task ON steps (task_id);
+             PRAGMA user_version = 2;
              COMMIT;",
         )?;
     }
@@ -251,8 +345,24 @@ fn read_row(row: &Row) -> rusqlite::Result<Result<Task>> {
             done_at: done_at.map(ts).transpose()?,
             created_at: ts(created_at)?,
             author: author.map_or(Author::You, Author::Agent),
+            steps: Vec::new(),
         })
     })())
+}
+
+fn read_step(row: &Row) -> rusqlite::Result<Result<Step>> {
+    let id: i64 = row.get(0)?;
+    let task: i64 = row.get(1)?;
+    let title: String = row.get(2)?;
+    let done: bool = row.get(3)?;
+    Ok(Title::parse(&title)
+        .map(|title| Step {
+            id: StepId(id),
+            task: TaskId(task),
+            title,
+            done,
+        })
+        .map_err(|e| Error::Corrupt(format!("step {id}: {e}"))))
 }
 
 #[cfg(test)]
@@ -271,7 +381,74 @@ mod tests {
             notes: String::new(),
             remind_at,
             author: Author::You,
+            steps: Vec::new(),
         }
+    }
+
+    #[test]
+    fn steps_load_in_order_and_go_with_their_task() {
+        let (_dir, s) = store();
+        let mut with_steps = new("ship", None);
+        with_steps.steps = vec![
+            Title::parse("build").unwrap(),
+            Title::parse("test").unwrap(),
+        ];
+        let task = s.add(with_steps).unwrap();
+        let added = s
+            .add_step(task.id, Title::parse("release").unwrap())
+            .unwrap()
+            .unwrap();
+        s.set_step_done(task.steps[0].id, true).unwrap();
+
+        let loaded = &s.list(View::Open).unwrap()[0];
+        let steps: Vec<_> = loaded
+            .steps
+            .iter()
+            .map(|st| (st.title.as_str(), st.done))
+            .collect();
+        assert_eq!(
+            steps,
+            [("build", true), ("test", false), ("release", false)]
+        );
+
+        s.delete(task.id).unwrap();
+        assert!(
+            !s.delete_step(added.id).unwrap(),
+            "steps went with the task"
+        );
+        assert!(
+            s.add_step(task.id, Title::parse("late").unwrap())
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_version_1_database_keeps_its_tasks_and_gains_steps() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v1.db");
+        let v1 = Connection::open(&path).unwrap();
+        v1.execute_batch(
+            "CREATE TABLE tasks (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+                 notes TEXT NOT NULL DEFAULT '', remind_at INTEGER,
+                 fired INTEGER NOT NULL DEFAULT 0, done_at INTEGER,
+                 created_at INTEGER NOT NULL, author TEXT
+             );
+             INSERT INTO tasks (title, created_at) VALUES ('kept', 0);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        drop(v1);
+
+        let s = Store::open(&path).unwrap();
+        let task = &s.list(View::Open).unwrap()[0];
+        assert_eq!(task.title.as_str(), "kept");
+        assert!(
+            s.add_step(task.id, Title::parse("new step").unwrap())
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]

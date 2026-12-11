@@ -6,7 +6,8 @@ use gpui::{
 };
 use jiff::{Timestamp, ZonedDateTime};
 use nudge_core::{
-    Author, Edit, NewTask, Store, Task, TaskId, Title, View, describe, parse_when, split_quick_add,
+    Author, Edit, NewTask, Step, StepId, Store, Task, TaskId, Title, View, describe, parse_when,
+    split_quick_add,
 };
 use std::time::Duration;
 
@@ -19,6 +20,8 @@ actions!(
         Snooze,
         EditTask,
         DeleteTask,
+        OpenTask,
+        AddStep,
         FocusAdd,
         FocusList,
         Dismiss,
@@ -38,6 +41,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("s", Snooze, list),
         KeyBinding::new("enter", EditTask, list),
         KeyBinding::new("cmd-backspace", DeleteTask, list),
+        KeyBinding::new("cmd-enter", OpenTask, list),
+        KeyBinding::new("a", AddStep, list),
         KeyBinding::new("n", FocusAdd, list),
         KeyBinding::new("/", FocusAdd, list),
         KeyBinding::new("escape", Dismiss, list),
@@ -93,6 +98,15 @@ impl Section {
 enum Field {
     Title,
     When,
+    Step(StepId),
+    NewStep,
+}
+
+/// The task opened with Cmd+Enter, and the step the cursor is on inside it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Open {
+    task: TaskId,
+    step: Option<StepId>,
 }
 
 /// What the selected row is doing. At most one row is ever snoozing or editing.
@@ -108,6 +122,7 @@ enum RowMode {
 enum Item<'a> {
     Header(Section),
     Row(Section, &'a Task),
+    Detail(&'a Task),
     SnoozeStrip(TaskId),
 }
 
@@ -118,6 +133,7 @@ pub struct NudgeView {
     tasks: Vec<Task>,
     now: ZonedDateTime,
     selected: Option<TaskId>,
+    open: Option<Open>,
     row_mode: RowMode,
     quick_add: Entity<TextInput>,
     quick_preview: Option<ZonedDateTime>,
@@ -164,6 +180,7 @@ impl NudgeView {
             tasks: Vec::new(),
             now: ZonedDateTime::now(),
             selected: None,
+            open: None,
             row_mode: RowMode::Idle,
             quick_add,
             quick_preview: None,
@@ -212,6 +229,17 @@ impl NudgeView {
         if !still_there {
             self.selected = self.ordered_ids().first().copied();
         }
+        // An agent may have deleted the open task or changed its steps.
+        if let Some(open) = self.open {
+            match self.tasks.iter().find(|t| t.id == open.task) {
+                None => self.open = None,
+                Some(task) if !task.steps.iter().any(|st| Some(st.id) == open.step) => {
+                    let step = task.steps.first().map(|st| st.id);
+                    self.open = Some(Open { step, ..open });
+                }
+                Some(_) => {}
+            }
+        }
     }
 
     fn rows(&self) -> Vec<(Section, &Task)> {
@@ -237,6 +265,9 @@ impl NudgeView {
                 current = Some(section);
             }
             items.push(Item::Row(section, task));
+            if self.open.is_some_and(|open| open.task == task.id) {
+                items.push(Item::Detail(task));
+            }
             if self.row_mode == RowMode::Snoozing(task.id) {
                 items.push(Item::SnoozeStrip(task.id));
             }
@@ -247,6 +278,12 @@ impl NudgeView {
     fn selected_task(&self) -> Option<&Task> {
         self.selected
             .and_then(|id| self.tasks.iter().find(|t| t.id == id))
+    }
+
+    fn open_step(&self) -> Option<&Step> {
+        let open = self.open?;
+        let task = self.tasks.iter().find(|t| t.id == open.task)?;
+        task.steps.iter().find(|st| Some(st.id) == open.step)
     }
 
     /// The row to land on after `id` leaves the list.
@@ -260,6 +297,9 @@ impl NudgeView {
 
     fn select(&mut self, id: Option<TaskId>, cx: &mut Context<Self>) {
         self.selected = id;
+        if self.open.is_some_and(|open| Some(open.task) != id) {
+            self.open = None;
+        }
         if let Some(ix) = self
             .items()
             .iter()
@@ -295,28 +335,97 @@ impl NudgeView {
         if ids.is_empty() {
             return;
         }
-        let next = match self
-            .selected
-            .and_then(|id| ids.iter().position(|x| *x == id))
-        {
-            None => 0,
-            Some(ix) => (ix as isize + delta).clamp(0, ids.len() as isize - 1) as usize,
-        };
+        let next = moved(&ids, self.selected, delta);
         self.row_mode = RowMode::Idle;
         self.select(Some(ids[next]), cx);
     }
 
+    /// While a task is open, j and k walk its steps instead of the list.
+    fn move_step(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        let Some(open) = self.open else {
+            return false;
+        };
+        let ids: Vec<StepId> = self
+            .tasks
+            .iter()
+            .find(|t| t.id == open.task)
+            .map(|t| t.steps.iter().map(|st| st.id).collect())
+            .unwrap_or_default();
+        if !ids.is_empty() {
+            let step = Some(ids[moved(&ids, open.step, delta)]);
+            self.open = Some(Open { step, ..open });
+        }
+        self.row_mode = RowMode::Idle;
+        cx.notify();
+        true
+    }
+
     fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_selection(1, cx);
+        if !self.move_step(1, cx) {
+            self.move_selection(1, cx);
+        }
     }
 
     fn select_prev(&mut self, _: &SelectPrev, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_selection(-1, cx);
+        if !self.move_step(-1, cx) {
+            self.move_selection(-1, cx);
+        }
     }
 
     fn toggle_done(&mut self, _: &ToggleDone, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.selected {
+        if let Some(step) = self.open_step() {
+            let (id, done) = (step.id, step.done);
+            self.write(cx, |s| s.set_step_done(id, !done).map(drop));
+        } else if let Some(id) = self.selected {
             self.toggle(id, cx);
+        }
+    }
+
+    fn toggle_step(&mut self, step: StepId, cx: &mut Context<Self>) {
+        let done = self
+            .tasks
+            .iter()
+            .flat_map(|t| &t.steps)
+            .find(|st| st.id == step)
+            .is_some_and(|st| st.done);
+        self.write(cx, |s| s.set_step_done(step, !done).map(drop));
+    }
+
+    fn open_task(&mut self, _: &OpenTask, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        if self.open.is_some_and(|open| open.task == id) {
+            self.open = None;
+            self.focus_list(window, cx);
+        } else {
+            self.expand(id, window, cx);
+        }
+    }
+
+    /// Opens a task under its row. With no steps yet, starts typing the first.
+    fn expand(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| t.steps.first())
+            .map(|st| st.id);
+        self.open = Some(Open {
+            task: id,
+            step: first,
+        });
+        self.select(Some(id), cx);
+        if first.is_some() {
+            self.focus_list(window, cx);
+        } else {
+            self.start_editing(id, Field::NewStep, String::new(), window, cx);
+        }
+    }
+
+    fn add_step(&mut self, _: &AddStep, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(open) = self.open {
+            self.start_editing(open.task, Field::NewStep, String::new(), window, cx);
         }
     }
 
@@ -360,7 +469,15 @@ impl NudgeView {
     }
 
     fn edit_task(&mut self, _: &EditTask, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(task) = self.selected_task() {
+        if let Some(open) = self.open {
+            match self.open_step() {
+                Some(step) => {
+                    let (id, title) = (step.id, step.title.as_str().to_owned());
+                    self.start_editing(open.task, Field::Step(id), title, window, cx);
+                }
+                None => self.start_editing(open.task, Field::NewStep, String::new(), window, cx),
+            }
+        } else if let Some(task) = self.selected_task() {
             let (id, title) = (task.id, task.title.as_str().to_owned());
             self.start_editing(id, Field::Title, title, window, cx);
         }
@@ -380,6 +497,8 @@ impl NudgeView {
             editor.set_placeholder(match field {
                 Field::Title => "Task title, optionally ending in a time",
                 Field::When => "When? in 2h, fri 2pm, tomorrow",
+                Field::Step(_) => "Step",
+                Field::NewStep => "Add a step",
             });
             editor.set_text(text, window, cx);
         });
@@ -388,7 +507,25 @@ impl NudgeView {
     }
 
     fn delete_task(&mut self, _: &DeleteTask, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.selected {
+        if let (Some(open), Some(step)) = (self.open, self.open_step()) {
+            let id = step.id;
+            let ids: Vec<StepId> = self
+                .tasks
+                .iter()
+                .find(|t| t.id == open.task)
+                .map(|t| t.steps.iter().map(|st| st.id).collect())
+                .unwrap_or_default();
+            let ix = ids.iter().position(|x| *x == id).unwrap_or(0);
+            let land_on = ids
+                .get(ix + 1)
+                .or(ix.checked_sub(1).and_then(|i| ids.get(i)));
+            self.open = Some(Open {
+                step: land_on.copied(),
+                ..open
+            });
+            self.row_mode = RowMode::Idle;
+            self.write(cx, |s| s.delete_step(id).map(drop));
+        } else if let Some(id) = self.selected {
             let land_on = self.neighbour(id);
             self.row_mode = RowMode::Idle;
             self.write(cx, |s| s.delete(id).map(drop));
@@ -407,6 +544,10 @@ impl NudgeView {
     }
 
     fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
+        // Esc peels back one layer at a time.
+        if self.row_mode == RowMode::Idle && self.error.is_none() {
+            self.open = None;
+        }
         self.row_mode = RowMode::Idle;
         self.error = None;
         cx.notify();
@@ -448,7 +589,7 @@ impl NudgeView {
                 input.update(cx, |input, cx| input.set_highlight(highlight, cx));
                 cx.notify();
             }
-            InputEvent::Submit => {
+            InputEvent::Submit | InputEvent::SubmitOpen => {
                 let parsed = split_quick_add(&text, &ZonedDateTime::now());
                 let Ok(title) = Title::parse(&parsed.title) else {
                     self.focus_list(window, cx);
@@ -459,12 +600,16 @@ impl NudgeView {
                     notes: String::new(),
                     remind_at: parsed.at.map(|at| at.timestamp()),
                     author: Author::You,
+                    steps: Vec::new(),
                 };
                 match self.store.add(new) {
                     Ok(task) => {
                         self.reload();
                         self.select(Some(task.id), cx);
                         input.update(cx, |input, cx| input.set_text("", window, cx));
+                        if matches!(event, InputEvent::SubmitOpen) {
+                            self.expand(task.id, window, cx);
+                        }
                     }
                     Err(e) => self.error = Some(e.to_string().into()),
                 }
@@ -505,7 +650,33 @@ impl NudgeView {
                 self.editor_preview = parse_when(&text, &now);
                 cx.notify();
             }
-            (InputEvent::Submit, Field::Title) => {
+            (InputEvent::Changed, Field::Step(_) | Field::NewStep) => {}
+            (InputEvent::Submit | InputEvent::SubmitOpen, Field::Step(step)) => {
+                if let Ok(title) = Title::parse(&text) {
+                    self.write(cx, |s| s.rename_step(step, title).map(drop));
+                }
+                self.focus_list(window, cx);
+            }
+            // Enter adds the step and stays ready for the next. Enter on an empty line stops.
+            (InputEvent::Submit | InputEvent::SubmitOpen, Field::NewStep) => {
+                let Ok(title) = Title::parse(&text) else {
+                    self.focus_list(window, cx);
+                    return;
+                };
+                let mut added = None;
+                self.write(cx, |s| {
+                    added = s.add_step(id, title)?;
+                    Ok(())
+                });
+                if let (Some(step), Some(open)) = (added, self.open) {
+                    self.open = Some(Open {
+                        step: Some(step.id),
+                        ..open
+                    });
+                }
+                input.update(cx, |input, cx| input.set_text("", window, cx));
+            }
+            (InputEvent::Submit | InputEvent::SubmitOpen, Field::Title) => {
                 // Saving untouched text must not reparse a title like "Call Sam tomorrow".
                 if self
                     .tasks
@@ -527,7 +698,7 @@ impl NudgeView {
                 self.write(cx, |s| s.edit(id, edit).map(drop));
                 self.focus_list(window, cx);
             }
-            (InputEvent::Submit, Field::When) => {
+            (InputEvent::Submit | InputEvent::SubmitOpen, Field::When) => {
                 if self.reschedule(id, &text, cx) {
                     self.focus_list(window, cx);
                 }
@@ -547,8 +718,13 @@ impl NudgeView {
         let id = task.id;
         let selected =
             self.selected == Some(id) && (list_focused || self.row_mode != RowMode::Idle);
-        let editing = matches!(self.row_mode, RowMode::Editing(e, _) if e == id);
+        let editing =
+            matches!(self.row_mode, RowMode::Editing(e, Field::Title | Field::When) if e == id);
         let done = task.is_done();
+        let progress = (!task.steps.is_empty()).then(|| {
+            let ticked = task.steps.iter().filter(|st| st.done).count();
+            format!("{ticked}/{}", task.steps.len())
+        });
 
         let when: Option<(SharedString, bool)> = if editing {
             self.editor_preview
@@ -635,6 +811,15 @@ impl NudgeView {
                         .child(name),
                 )
             })
+            .when_some(progress, |el, progress| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(progress),
+                )
+            })
             .when_some(when, |el, (label, late)| {
                 el.child(
                     div()
@@ -654,6 +839,133 @@ impl NudgeView {
                         .child(label),
                 )
             })
+            .into_any_element()
+    }
+
+    fn render_detail(
+        &self,
+        task: &Task,
+        theme: Theme,
+        list_focused: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let cursor = self.open.and_then(|open| open.step);
+        let editing = match self.row_mode {
+            RowMode::Editing(_, field) => Some(field),
+            _ => None,
+        };
+        let check = |done: bool| {
+            div()
+                .flex_none()
+                .size(px(14.))
+                .rounded(px(3.))
+                .border_1()
+                .border_color(if done { theme.primary } else { theme.ring })
+                .when(done, |el| el.bg(theme.primary).child("✓"))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(9.))
+                .text_color(theme.primary_foreground)
+        };
+        let line = || {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .h(px(28.))
+                .px(px(8.))
+                .rounded(px(6.))
+        };
+
+        let steps = task.steps.iter().map(|step| {
+            let id = step.id;
+            let title: AnyElement = if editing == Some(Field::Step(id)) {
+                div().flex_1().child(self.editor.clone()).into_any_element()
+            } else {
+                div()
+                    .flex_1()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .when(step.done, |el| {
+                        el.line_through().text_color(theme.muted_foreground)
+                    })
+                    .child(step.title.as_str().to_owned())
+                    .into_any_element()
+            };
+            line()
+                .id(ElementId::NamedInteger("step".into(), id.0 as u64))
+                .when(list_focused && cursor == Some(id), |el| el.bg(theme.accent))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    if let Some(open) = this.open {
+                        this.open = Some(Open {
+                            step: Some(id),
+                            ..open
+                        });
+                    }
+                    this.focus_list(window, cx);
+                }))
+                .child(
+                    check(step.done)
+                        .id(ElementId::NamedInteger("step-check".into(), id.0 as u64))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_step(id, cx);
+                        })),
+                )
+                .child(title)
+        });
+
+        let task_id = task.id;
+        let add = if editing == Some(Field::NewStep) {
+            line()
+                .id("add-step")
+                .child(
+                    div()
+                        .w(px(14.))
+                        .text_color(theme.muted_foreground)
+                        .child("+"),
+                )
+                .child(div().flex_1().child(self.editor.clone()))
+        } else {
+            line()
+                .id("add-step")
+                .text_color(theme.muted_foreground)
+                .cursor_pointer()
+                .hover(|el| el.bg(theme.accent))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.start_editing(task_id, Field::NewStep, String::new(), window, cx);
+                }))
+                .child(div().w(px(14.)).child("+"))
+                .child("Add a step")
+        };
+
+        div()
+            .mx(px(12.))
+            .mb(px(4.))
+            .pl(px(30.))
+            .pr(px(10.))
+            .py(px(8.))
+            .rounded(px(8.))
+            .bg(theme.card)
+            .border_1()
+            .border_color(theme.border)
+            .flex()
+            .flex_col()
+            .when(!task.notes.is_empty(), |el| {
+                el.child(
+                    div()
+                        .px(px(8.))
+                        .pb(px(6.))
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(task.notes.clone()),
+                )
+            })
+            .children(steps)
+            .child(add)
             .into_any_element()
     }
 
@@ -709,23 +1021,47 @@ impl NudgeView {
         cx: &Context<Self>,
     ) -> &'static [(&'static str, &'static str)] {
         if self.quick_add.focus_handle(cx).is_focused(window) {
-            &[("⏎", "add"), ("↓", "list"), ("esc", "clear")]
+            &[
+                ("⏎", "add"),
+                ("⌘⏎", "add with steps"),
+                ("↓", "list"),
+                ("esc", "clear"),
+            ]
         } else {
             match self.row_mode {
                 RowMode::Snoozing(_) => {
                     &[("1–4", "snooze"), ("t", "type a time"), ("esc", "cancel")]
                 }
+                RowMode::Editing(_, Field::NewStep) => &[("⏎", "add step"), ("esc", "done")],
                 RowMode::Editing(..) => &[("⏎", "save"), ("esc", "cancel")],
+                RowMode::Idle if self.open.is_some() => &[
+                    ("j k", "step"),
+                    ("x", "tick"),
+                    ("⏎", "edit"),
+                    ("a", "add step"),
+                    ("⌘⌫", "delete"),
+                    ("esc", "close"),
+                ],
                 RowMode::Idle => &[
                     ("j k", "move"),
                     ("x", "done"),
                     ("s", "snooze"),
                     ("⏎", "edit"),
+                    ("⌘⏎", "open"),
                     ("n", "new"),
                     ("⌘⌫", "delete"),
                 ],
             }
         }
+    }
+}
+
+/// The index `delta` places from `current`, kept inside the list. The first
+/// index when nothing is current.
+fn moved<T: PartialEq + Copy>(ids: &[T], current: Option<T>, delta: isize) -> usize {
+    match current.and_then(|c| ids.iter().position(|x| *x == c)) {
+        None => 0,
+        Some(ix) => (ix as isize + delta).clamp(0, ids.len() as isize - 1) as usize,
     }
 }
 
@@ -821,6 +1157,7 @@ impl Render for NudgeView {
                     .child(section.label())
                     .into_any_element(),
                 Item::Row(section, task) => self.render_row(section, task, theme, list_focused, cx),
+                Item::Detail(task) => self.render_detail(task, theme, list_focused, cx),
                 Item::SnoozeStrip(id) => self.render_snooze_strip(id, theme, cx),
             });
         }
@@ -863,6 +1200,8 @@ impl Render for NudgeView {
             .on_action(cx.listener(Self::snooze))
             .on_action(cx.listener(Self::edit_task))
             .on_action(cx.listener(Self::delete_task))
+            .on_action(cx.listener(Self::open_task))
+            .on_action(cx.listener(Self::add_step))
             .on_action(cx.listener(Self::focus_add))
             .on_action(cx.listener(Self::on_focus_list))
             .on_action(cx.listener(Self::dismiss))

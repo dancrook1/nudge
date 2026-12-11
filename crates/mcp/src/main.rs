@@ -2,7 +2,7 @@
 //! copy writes the same SQLite file the app watches.
 
 use jiff::{Timestamp, ZonedDateTime};
-use nudge_core::{Author, Edit, NewTask, Reminder, Store, Task, TaskId, Title, View};
+use nudge_core::{Author, Edit, NewTask, Reminder, StepId, Store, Task, TaskId, Title, View};
 use rmcp::{
     Json, Peer, RoleServer, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 const INSTRUCTIONS: &str = "Nudge is the user's personal task list on this Mac. \
 Add a task when the user asks to be reminded of something, or when you finish work that \
 needs them to act later. Give remind_at to get a macOS notification at that time. \
-Keep titles short and start them with a verb.";
+Keep titles short and start them with a verb. Break bigger jobs into steps the user can tick off.";
 
 const WHEN_HELP: &str = "When to notify, in the user's local time. Accepts 'in 30m', \
 'in 2 hours', '3pm', '15:30', 'tomorrow', 'tomorrow 9am', 'fri 2pm', 'tonight', \
@@ -36,6 +36,8 @@ struct AddTask {
     notes: Option<String>,
     #[schemars(description = WHEN_HELP)]
     remind_at: Option<String>,
+    /// Optional checklist, in order. Each one short and starting with a verb.
+    steps: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -52,10 +54,18 @@ struct UpdateTask {
     notes: Option<String>,
     /// Reschedule or snooze. Same formats as add_task. Use "none" to clear.
     remind_at: Option<String>,
+    /// Steps to append to the task's checklist.
+    add_steps: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 struct TaskRef {
+    id: i64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct StepRef {
+    /// A step id from the task's steps list.
     id: i64,
 }
 
@@ -72,6 +82,15 @@ struct TaskOut {
     reminder: &'static str,
     done: bool,
     created_by: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<StepOut>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct StepOut {
+    id: i64,
+    title: String,
+    done: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -102,6 +121,15 @@ impl From<Task> for TaskOut {
                 Author::You => "you".to_owned(),
                 Author::Agent(name) => name,
             },
+            steps: task
+                .steps
+                .into_iter()
+                .map(|step| StepOut {
+                    id: step.id.0,
+                    title: step.title.as_str().to_owned(),
+                    done: step.done,
+                })
+                .collect(),
         }
     }
 }
@@ -113,6 +141,13 @@ fn parse_remind_at(raw: &str) -> Result<Option<Timestamp>, String> {
     nudge_core::parse_when(raw, &ZonedDateTime::now())
         .map(|at| Some(at.timestamp()))
         .ok_or_else(|| format!("could not read remind_at {raw:?}. {WHEN_HELP}"))
+}
+
+fn parse_steps(raw: Option<Vec<String>>) -> Result<Vec<Title>, String> {
+    raw.unwrap_or_default()
+        .iter()
+        .map(|step| Title::parse(step).map_err(|_| "steps cannot be empty".to_owned()))
+        .collect()
 }
 
 fn agent_name(peer: &Peer<RoleServer>) -> String {
@@ -165,6 +200,7 @@ impl Nudge {
             notes: args.notes.unwrap_or_default(),
             remind_at,
             author: Author::Agent(agent_name(&peer)),
+            steps: parse_steps(args.steps)?,
         };
         self.with_store(|s| s.add(new)).map(|t| Json(t.into()))
     }
@@ -183,7 +219,9 @@ impl Nudge {
         }))
     }
 
-    #[tool(description = "Change a task's title, notes or reminder time. Use it to snooze.")]
+    #[tool(
+        description = "Change a task's title, notes or reminder time, or append steps. Use it to snooze."
+    )]
     async fn update_task(
         &self,
         Parameters(args): Parameters<UpdateTask>,
@@ -198,10 +236,19 @@ impl Nudge {
             notes: args.notes,
             reminder: args.remind_at.as_deref().map(parse_remind_at).transpose()?,
         };
+        let steps = parse_steps(args.add_steps)?;
         let id = TaskId(args.id);
-        self.with_store(|s| s.edit(id, edit))?
-            .map(|t| Json(t.into()))
-            .ok_or_else(|| format!("no task with id {id}"))
+        self.with_store(|s| {
+            if s.edit(id, edit)?.is_none() {
+                return Ok(None);
+            }
+            for step in steps {
+                s.add_step(id, step)?;
+            }
+            s.get(id)
+        })?
+        .map(|t| Json(t.into()))
+        .ok_or_else(|| format!("no task with id {id}"))
     }
 
     #[tool(description = "Mark a task as done.")]
@@ -213,6 +260,20 @@ impl Nudge {
         self.with_store(|s| s.set_done(id, true))?
             .map(|t| Json(t.into()))
             .ok_or_else(|| format!("no task with id {id}"))
+    }
+
+    #[tool(description = "Tick off one step of a task. Returns the whole task.")]
+    async fn complete_step(
+        &self,
+        Parameters(args): Parameters<StepRef>,
+    ) -> Result<Json<TaskOut>, String> {
+        let id = StepId(args.id);
+        self.with_store(|s| match s.set_step_done(id, true)? {
+            Some(step) => s.get(step.task),
+            None => Ok(None),
+        })?
+        .map(|t| Json(t.into()))
+        .ok_or_else(|| format!("no step with id {id}"))
     }
 }
 

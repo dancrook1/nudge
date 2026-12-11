@@ -7,14 +7,18 @@ before building it.
 ## In
 
 - Tasks with a title, optional notes and an optional reminder time.
+- Steps inside a task: one flat checklist, no nesting, no dates of their
+  own. They let you or an agent break a job into pieces you tick off, which
+  a single title and free-text notes could not.
 - One time grammar shared by quick add, editing and the MCP server.
-- Local MCP server: add, list, update, complete.
+- Local MCP server: add, list, update, complete, and tick a step.
 - macOS notifications with Done and Snooze actions.
 - Keyboard-first list: Now, Today, Later, Anytime, Done today.
 
 ## Out, on purpose
 
-- Projects, tags, priorities, subtasks, due dates separate from reminders.
+- Projects, tags, priorities, due dates separate from reminders.
+- Steps with their own reminders, steps inside steps, reordering steps.
 - Recurring tasks.
 - Sync, accounts, sharing, any network access.
 - Calendar views.

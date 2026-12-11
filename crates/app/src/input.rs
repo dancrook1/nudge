@@ -29,6 +29,7 @@ actions!(
         Cut,
         Copy,
         Submit,
+        SubmitOpen,
         Cancel,
     ]
 );
@@ -36,6 +37,8 @@ actions!(
 pub enum InputEvent {
     Changed,
     Submit,
+    /// Cmd+Enter: submit, then open the task.
+    SubmitOpen,
     Cancel,
 }
 
@@ -109,6 +112,10 @@ impl TextInput {
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(InputEvent::Submit);
+    }
+
+    fn submit_open(&mut self, _: &SubmitOpen, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(InputEvent::SubmitOpen);
     }
 
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
@@ -740,6 +747,7 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::submit_open))
             .on_action(cx.listener(Self::cancel))
             .w_full()
             .child(TextElement { input: cx.entity() })
@@ -771,6 +779,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-right", End, ctx),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, ctx),
         KeyBinding::new("enter", Submit, ctx),
+        KeyBinding::new("cmd-enter", SubmitOpen, ctx),
         KeyBinding::new("escape", Cancel, ctx),
     ]
 }

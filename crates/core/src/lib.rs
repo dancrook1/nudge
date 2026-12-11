@@ -67,6 +67,24 @@ impl Reminder {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StepId(pub i64);
+
+impl fmt::Display for StepId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// One checklist item inside a task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub id: StepId,
+    pub task: TaskId,
+    pub title: Title,
+    pub done: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Author {
     You,
@@ -82,6 +100,8 @@ pub struct Task {
     pub done_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub author: Author,
+    /// In the order they were added.
+    pub steps: Vec<Step>,
 }
 
 impl Task {
@@ -95,6 +115,7 @@ pub struct NewTask {
     pub notes: String,
     pub remind_at: Option<Timestamp>,
     pub author: Author,
+    pub steps: Vec<Title>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

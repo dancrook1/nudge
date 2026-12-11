@@ -41,10 +41,11 @@ Tools:
 
 | Tool | Does |
 | --- | --- |
-| `add_task` | Adds a task. `remind_at` takes `in 30m`, `3pm`, `tomorrow 9am`, `fri 2pm`, or ISO 8601. |
+| `add_task` | Adds a task. `remind_at` takes `in 30m`, `3pm`, `tomorrow 9am`, `fri 2pm`, or ISO 8601. `steps` adds a checklist. |
 | `list_tasks` | Open tasks, soonest first. `done: true` for finished ones. |
-| `update_task` | Changes the title, notes or reminder. `remind_at: "none"` clears it. |
+| `update_task` | Changes the title, notes or reminder. `remind_at: "none"` clears it. `add_steps` appends steps. |
 | `complete_task` | Marks a task done. |
+| `complete_step` | Ticks off one step. |
 
 Nudge records which agent added each task, using the client name the agent
 sends when it connects, and shows it on the row.
@@ -55,6 +56,7 @@ sends when it connects, and shows it on the row.
 | --- | --- | --- |
 | Anywhere | ⌘N | Focus quick add |
 | Quick add | ⏎ | Add. End the text with a time to set a reminder. |
+| Quick add | ⌘⏎ | Add, then open the task to type its steps |
 | Quick add | ↓ or esc | Go to the list |
 | List | j k or ↑ ↓ | Move |
 | List | x or space | Done or undone |
@@ -62,6 +64,10 @@ sends when it connects, and shows it on the row.
 | List | ⏎ | Edit. A time at the end reschedules. |
 | List | ⌘⌫ | Delete |
 | List | n or / | Quick add |
+| List | ⌘⏎ | Open or close the task's notes and steps |
+| Open task | j k, x, ⏎, ⌘⌫ | Move through, tick, edit and delete steps |
+| Open task | a | Add steps. ⏎ adds each one, ⏎ on an empty line or esc stops. |
+| Open task | esc | Close |
 
 ## Data
 
