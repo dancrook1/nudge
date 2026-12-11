@@ -130,7 +130,7 @@ pub struct NudgeView {
 
 impl NudgeView {
     pub fn new(store: Store, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let quick_add = cx.new(|cx| TextInput::new("Add a task, e.g. Call Sam tomorrow 3pm", cx));
+        let quick_add = cx.new(|cx| TextInput::new("Add a task", cx));
         let editor = cx.new(|cx| TextInput::new("", cx));
         cx.subscribe_in(&quick_add, window, Self::on_quick_add_event)
             .detach();
@@ -891,31 +891,23 @@ impl Render for NudgeView {
                     .border_color(if adding { theme.ring } else { theme.border })
                     .shadow_xs()
                     .child(div().flex_1().child(self.quick_add.clone()))
-                    .when_some(self.quick_preview.as_ref().filter(|_| !quick_empty), |el, at| {
-                        el.child(
-                            div()
-                                .flex_none()
-                                .text_size(px(12.))
-                                .px(px(8.))
-                                .py(px(2.))
-                                .rounded(px(6.))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .bg(theme.info_surface)
-                                .text_color(theme.info)
-                                .child(describe(at.timestamp(), &self.now)),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .h(px(26.))
-                    .px(px(22.))
-                    .pt(px(6.))
-                    .text_size(px(12.))
-                    .text_color(theme.muted_foreground)
-                    .when(adding && quick_empty, |el| {
-                        el.child("End with a time to get a reminder: in 30m, 3pm, tomorrow 9am, fri 2pm.")
-                    }),
+                    .when_some(
+                        self.quick_preview.as_ref().filter(|_| !quick_empty),
+                        |el, at| {
+                            el.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(12.))
+                                    .px(px(8.))
+                                    .py(px(2.))
+                                    .rounded(px(6.))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .bg(theme.info_surface)
+                                    .text_color(theme.info)
+                                    .child(describe(at.timestamp(), &self.now)),
+                            )
+                        },
+                    ),
             )
             .child(list)
             .child(footer)
