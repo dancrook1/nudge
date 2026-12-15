@@ -191,6 +191,43 @@ impl Store {
             > 0)
     }
 
+    /// Puts a deleted task back as it was, ids included, so an agent holding
+    /// its id still finds it.
+    pub fn restore(&self, task: &Task) -> Result<()> {
+        let (remind_at, fired) = match task.reminder {
+            Reminder::None => (None, false),
+            Reminder::Pending(at) => (Some(at), false),
+            Reminder::Fired(at) => (Some(at), true),
+        };
+        let author = match &task.author {
+            Author::You => None,
+            Author::Agent(name) => Some(name.as_str()),
+        };
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO tasks (id, title, notes, remind_at, fired, done_at, created_at, author)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                task.id.0,
+                task.title.as_str(),
+                task.notes,
+                remind_at.map(|t| t.as_second()),
+                fired,
+                task.done_at.map(|t| t.as_second()),
+                task.created_at.as_second(),
+                author
+            ],
+        )?;
+        for step in &task.steps {
+            tx.execute(
+                "INSERT INTO steps (id, task_id, title, done) VALUES (?1, ?2, ?3, ?4)",
+                params![step.id.0, task.id.0, step.title.as_str(), step.done],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Marks every open task whose reminder is due as fired, and returns them.
     /// One statement, so two callers can never fire the same reminder twice.
     pub fn take_due(&self, now: Timestamp) -> Result<Vec<Task>> {
@@ -421,6 +458,23 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_restored_task_comes_back_exactly_as_it_was() {
+        let (_dir, s) = store();
+        let mut with_steps = new("ship", Some(Timestamp::from_second(1_800_000_000).unwrap()));
+        with_steps.notes = "then tell sean".into();
+        with_steps.author = Author::Agent("Claude Code".into());
+        with_steps.steps = vec![Title::parse("build").unwrap()];
+        let task = s.add(with_steps).unwrap();
+        s.set_step_done(task.steps[0].id, true).unwrap();
+        let before = s.get(task.id).unwrap().unwrap();
+
+        s.delete(task.id).unwrap();
+        s.restore(&before).unwrap();
+
+        assert_eq!(s.get(task.id).unwrap().unwrap(), before);
     }
 
     #[test]

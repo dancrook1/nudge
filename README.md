@@ -62,7 +62,8 @@ sends when it connects, and shows it on the row.
 | List | x or space | Done or undone |
 | List | s | Snooze: 1 to 4 for presets, t to type a time |
 | List | ⏎ | Edit. A time at the end reschedules. |
-| List | ⌘⌫ | Delete |
+| List | ⌘⌫ | Delete. ⌘Z within 10 seconds brings it back. |
+| List | ? | Show every key in the footer, or just the main four |
 | List | n or / | Quick add |
 | List | ⌘⏎ | Open or close the task's notes and steps |
 | Open task | j k, x, ⏎, ⌘⌫ | Move through, tick, edit and delete steps |

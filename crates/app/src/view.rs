@@ -9,7 +9,13 @@ use nudge_core::{
     Author, Edit, NewTask, Step, StepId, Store, Task, TaskId, Title, View, describe, parse_when,
     split_quick_add,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// List footers show this many keys until "?" asks for the rest.
+const HINTS_SHOWN: usize = 4;
+
+/// How long the undo notice stays in the footer after a delete.
+const UNDO_FOR: Duration = Duration::from_secs(10);
 
 actions!(
     nudge,
@@ -25,6 +31,8 @@ actions!(
         FocusAdd,
         FocusList,
         Dismiss,
+        Undo,
+        ToggleHints,
         CloseWindow
     ]
 );
@@ -41,6 +49,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("s", Snooze, list),
         KeyBinding::new("enter", EditTask, list),
         KeyBinding::new("cmd-backspace", DeleteTask, list),
+        KeyBinding::new("cmd-z", Undo, list),
+        KeyBinding::new("?", ToggleHints, list),
         KeyBinding::new("cmd-enter", OpenTask, list),
         KeyBinding::new("a", AddStep, list),
         KeyBinding::new("n", FocusAdd, list),
@@ -142,6 +152,9 @@ pub struct NudgeView {
     list_focus: FocusHandle,
     scroll: ScrollHandle,
     error: Option<SharedString>,
+    /// The last deleted task, while it can still be brought back.
+    deleted: Option<(Task, Instant)>,
+    all_hints: bool,
 }
 
 impl NudgeView {
@@ -189,6 +202,8 @@ impl NudgeView {
             list_focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             error: None,
+            deleted: None,
+            all_hints: false,
         };
         view.reload();
         window.focus(&view.quick_add.focus_handle(cx), cx);
@@ -201,6 +216,14 @@ impl NudgeView {
         // After midnight, yesterday's finished tasks leave "Done today".
         let new_day = now.date() != self.now.date();
         self.now = now;
+        if self
+            .deleted
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() >= UNDO_FOR)
+        {
+            self.deleted = None;
+            cx.notify();
+        }
         match self.store.version() {
             Ok(version) if version != self.version || new_day => {
                 self.version = version;
@@ -300,14 +323,22 @@ impl NudgeView {
         if self.open.is_some_and(|open| Some(open.task) != id) {
             self.open = None;
         }
-        if let Some(ix) = self
-            .items()
-            .iter()
-            .position(|item| matches!(item, Item::Row(_, t) if Some(t.id) == id))
-        {
+        self.reveal();
+        cx.notify();
+    }
+
+    /// Scrolls the selected row into view, or what hangs under it: the open
+    /// task's steps or the snooze strip.
+    fn reveal(&self) {
+        let ix = self.items().iter().rposition(|item| match item {
+            Item::Row(_, t) => Some(t.id) == self.selected,
+            Item::Detail(t) => Some(t.id) == self.selected,
+            Item::SnoozeStrip(id) => Some(*id) == self.selected,
+            Item::Header(_) => false,
+        });
+        if let Some(ix) = ix {
             self.scroll.scroll_to_item(ix);
         }
-        cx.notify();
     }
 
     /// Runs a store write, then reloads so our own change shows immediately.
@@ -356,6 +387,7 @@ impl NudgeView {
             self.open = Some(Open { step, ..open });
         }
         self.row_mode = RowMode::Idle;
+        self.reveal();
         cx.notify();
         true
     }
@@ -403,13 +435,14 @@ impl NudgeView {
         }
     }
 
-    /// Opens a task under its row. With no steps yet, starts typing the first.
+    /// Opens a task under its row, on its first unticked step. With no steps
+    /// yet, starts typing the first.
     fn expand(&mut self, id: TaskId, window: &mut Window, cx: &mut Context<Self>) {
         let first = self
             .tasks
             .iter()
             .find(|t| t.id == id)
-            .and_then(|t| t.steps.first())
+            .and_then(|t| t.steps.iter().find(|st| !st.done).or(t.steps.first()))
             .map(|st| st.id);
         self.open = Some(Open {
             task: id,
@@ -525,12 +558,23 @@ impl NudgeView {
             });
             self.row_mode = RowMode::Idle;
             self.write(cx, |s| s.delete_step(id).map(drop));
-        } else if let Some(id) = self.selected {
+        } else if let Some(task) = self.selected_task().cloned() {
+            let id = task.id;
             let land_on = self.neighbour(id);
             self.row_mode = RowMode::Idle;
+            self.deleted = Some((task, Instant::now()));
             self.write(cx, |s| s.delete(id).map(drop));
             self.select(land_on, cx);
         }
+    }
+
+    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((task, _)) = self.deleted.take() else {
+            return;
+        };
+        let id = task.id;
+        self.write(cx, |s| s.restore(&task));
+        self.select(Some(id), cx);
     }
 
     fn focus_add(&mut self, _: &FocusAdd, window: &mut Window, cx: &mut Context<Self>) {
@@ -673,6 +717,7 @@ impl NudgeView {
                         step: Some(step.id),
                         ..open
                     });
+                    self.reveal();
                 }
                 input.update(cx, |input, cx| input.set_text("", window, cx));
             }
@@ -721,6 +766,7 @@ impl NudgeView {
         let editing =
             matches!(self.row_mode, RowMode::Editing(e, Field::Title | Field::When) if e == id);
         let done = task.is_done();
+        let open = self.open.is_some_and(|open| open.task == id);
         let progress = (!task.steps.is_empty()).then(|| {
             let ticked = task.steps.iter().filter(|st| st.done).count();
             format!("{ticked}/{}", task.steps.len())
@@ -734,6 +780,12 @@ impl NudgeView {
             task.reminder.at().and_then(|at| match section {
                 Section::Done => None,
                 Section::Now => Some((ago(at, &self.now).into(), true)),
+                // The header already says "Today".
+                Section::Today => {
+                    let label = describe(at, &self.now);
+                    let clock = label.strip_prefix("Today ").unwrap_or(&label);
+                    Some((clock.to_owned().into(), false))
+                }
                 _ => Some((describe(at, &self.now).into(), false)),
             })
         };
@@ -744,13 +796,13 @@ impl NudgeView {
             .size(px(16.))
             .rounded(px(4.))
             .border_1()
-            .border_color(if done { theme.primary } else { theme.ring })
-            .when(done, |el| el.bg(theme.primary))
+            .border_color(if done { theme.border } else { theme.control })
+            .when(done, |el| el.bg(theme.border))
             .flex()
             .items_center()
             .justify_center()
             .text_size(px(11.))
-            .text_color(theme.primary_foreground)
+            .text_color(theme.muted_foreground)
             .when(done, |el| el.child("✓"))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -775,16 +827,20 @@ impl NudgeView {
 
         div()
             .id(ElementId::NamedInteger("task".into(), id.0 as u64))
+            .flex_none()
             .flex()
             .items_center()
             .gap(px(12.))
             .h(px(36.))
             .mx(px(12.))
             .px(px(10.))
-            .rounded(px(6.))
-            .when(selected, |el| el.bg(theme.accent))
-            .when(!selected, |el| {
-                el.hover(|el| el.bg(theme.accent.opacity(0.5)))
+            .when(open, |el| el.rounded_t(px(8.)).bg(open_surface(theme)))
+            .when(!open, |el| {
+                el.rounded(px(6.))
+                    .when(selected, |el| el.bg(theme.accent))
+                    .when(!selected, |el| {
+                        el.hover(|el| el.bg(theme.accent.opacity(0.5)))
+                    })
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 {
@@ -801,12 +857,7 @@ impl NudgeView {
                 el.child(
                     div()
                         .flex_none()
-                        .text_size(px(11.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .px(px(6.))
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(theme.border)
+                        .text_size(px(12.))
                         .text_color(theme.muted_foreground)
                         .child(name),
                 )
@@ -860,13 +911,13 @@ impl NudgeView {
                 .size(px(14.))
                 .rounded(px(3.))
                 .border_1()
-                .border_color(if done { theme.primary } else { theme.ring })
-                .when(done, |el| el.bg(theme.primary).child("✓"))
+                .border_color(if done { theme.border } else { theme.control })
+                .when(done, |el| el.bg(theme.border).child("✓"))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_size(px(9.))
-                .text_color(theme.primary_foreground)
+                .text_color(theme.muted_foreground)
         };
         let line = || {
             div()
@@ -896,7 +947,7 @@ impl NudgeView {
             };
             line()
                 .id(ElementId::NamedInteger("step".into(), id.0 as u64))
-                .when(list_focused && cursor == Some(id), |el| el.bg(theme.accent))
+                .when(list_focused && cursor == Some(id), |el| el.bg(theme.border))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     if let Some(open) = this.open {
                         this.open = Some(Open {
@@ -934,7 +985,7 @@ impl NudgeView {
                 .id("add-step")
                 .text_color(theme.muted_foreground)
                 .cursor_pointer()
-                .hover(|el| el.bg(theme.accent))
+                .hover(|el| el.bg(theme.border))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.start_editing(task_id, Field::NewStep, String::new(), window, cx);
                 }))
@@ -943,15 +994,14 @@ impl NudgeView {
         };
 
         div()
+            .flex_none()
             .mx(px(12.))
             .mb(px(4.))
             .pl(px(30.))
             .pr(px(10.))
-            .py(px(8.))
-            .rounded(px(8.))
-            .bg(theme.card)
-            .border_1()
-            .border_color(theme.border)
+            .pb(px(8.))
+            .rounded_b(px(8.))
+            .bg(open_surface(theme))
             .flex()
             .flex_col()
             .when(!task.notes.is_empty(), |el| {
@@ -992,6 +1042,7 @@ impl NudgeView {
                 .child(label.to_owned())
         };
         div()
+            .flex_none()
             .flex()
             .gap(px(6.))
             .pl(px(50.))
@@ -1015,6 +1066,33 @@ impl NudgeView {
             .into_any_element()
     }
 
+    /// The hints with "? more" or "? less" added when the list is long.
+    fn footer_hints(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl Iterator<Item = (&'static str, &'static str)> {
+        let hints = self.hints(window, cx);
+        let toggle = match (hints.len() > HINTS_SHOWN, self.all_hints) {
+            (false, _) => None,
+            (true, false) => Some(("?", "more")),
+            (true, true) => Some(("?", "less")),
+        };
+        let shown = if self.all_hints {
+            hints.len()
+        } else {
+            HINTS_SHOWN
+        };
+        hints.iter().copied().take(shown).chain(toggle)
+    }
+
+    fn toggle_hints(&mut self, _: &ToggleHints, _: &mut Window, cx: &mut Context<Self>) {
+        self.all_hints = !self.all_hints;
+        // A taller footer can cover the selected row.
+        self.reveal();
+        cx.notify();
+    }
+
     fn hints(
         &self,
         window: &Window,
@@ -1034,21 +1112,21 @@ impl NudgeView {
                 }
                 RowMode::Editing(_, Field::NewStep) => &[("⏎", "add step"), ("esc", "done")],
                 RowMode::Editing(..) => &[("⏎", "save"), ("esc", "cancel")],
+                // Most used first: the footer cuts these at HINTS_SHOWN.
                 RowMode::Idle if self.open.is_some() => &[
                     ("j k", "step"),
                     ("x", "tick"),
-                    ("⏎", "edit"),
                     ("a", "add step"),
-                    ("⌘⌫", "delete"),
                     ("esc", "close"),
+                    ("⏎", "edit"),
+                    ("⌘⌫", "delete"),
                 ],
                 RowMode::Idle => &[
                     ("j k", "move"),
                     ("x", "done"),
-                    ("s", "snooze"),
                     ("⏎", "edit"),
                     ("⌘⏎", "open"),
-                    ("n", "new"),
+                    ("s", "snooze"),
                     ("⌘⌫", "delete"),
                 ],
             }
@@ -1063,6 +1141,11 @@ fn moved<T: PartialEq + Copy>(ids: &[T], current: Option<T>, delta: isize) -> us
         None => 0,
         Some(ix) => (ix as isize + delta).clamp(0, ids.len() as isize - 1) as usize,
     }
+}
+
+/// The open task's row and steps sit on this, a step lighter than the list.
+fn open_surface(theme: Theme) -> gpui::Hsla {
+    theme.accent.opacity(0.6)
 }
 
 fn agent_name(task: &Task) -> Option<String> {
@@ -1115,6 +1198,7 @@ impl Render for NudgeView {
             .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .mt(px(6.))
             .pb(px(12.))
             .on_mouse_down(
                 MouseButton::Left,
@@ -1148,6 +1232,7 @@ impl Render for NudgeView {
         for item in items {
             list = list.child(match item {
                 Item::Header(section) => div()
+                    .flex_none()
                     .px(px(22.))
                     .pt(px(16.))
                     .pb(px(4.))
@@ -1165,22 +1250,40 @@ impl Render for NudgeView {
         let footer = div()
             .flex()
             .flex_wrap()
-            .gap(px(16.))
+            .gap(px(14.))
             .px(px(22.))
             .py(px(12.))
             .border_t_1()
             .border_color(theme.border)
             .text_size(px(12.))
             .text_color(theme.muted_foreground)
-            .map(|el| match &self.error {
-                Some(error) => el.child(div().text_color(theme.destructive).child(error.clone())),
-                None => el.children(self.hints(window, cx).iter().map(|(key, label)| {
+            .map(|el| match (&self.error, &self.deleted) {
+                (Some(error), _) => {
+                    el.child(div().text_color(theme.destructive).child(error.clone()))
+                }
+                (None, Some((task, _))) => el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(format!("Deleted \"{}\"", task.title.as_str())),
+                        )
+                        .child(div().flex_none().ml(px(11.)).child(kbd("⌘Z", theme)))
+                        .child(div().flex_none().child("undo")),
+                ),
+                (None, None) => el.children(self.footer_hints(window, cx).map(|(key, label)| {
                     div()
                         .flex()
                         .items_center()
                         .gap(px(5.))
                         .child(kbd(key, theme))
-                        .child(*label)
+                        .child(label)
                 })),
             });
 
@@ -1205,6 +1308,8 @@ impl Render for NudgeView {
             .on_action(cx.listener(Self::focus_add))
             .on_action(cx.listener(Self::on_focus_list))
             .on_action(cx.listener(Self::dismiss))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::toggle_hints))
             .on_key_down(cx.listener(Self::on_key_down))
             // The app keeps running after this, so reminders still fire.
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
@@ -1217,18 +1322,29 @@ impl Render for NudgeView {
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move()),
             )
             .child(
+                // Lined up with the rows: "+" sits in the checkbox column and
+                // typed text starts where task titles do.
                 div()
-                    .mx(px(20.))
+                    .mx(px(12.))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .px(px(12.))
+                    .gap(px(12.))
+                    .px(px(9.))
                     .py(px(9.))
                     .rounded(px(8.))
                     .bg(theme.card)
                     .border_1()
                     .border_color(if adding { theme.ring } else { theme.border })
                     .shadow_xs()
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(16.))
+                            .flex()
+                            .justify_center()
+                            .text_color(theme.ring)
+                            .child("+"),
+                    )
                     .child(div().flex_1().child(self.quick_add.clone()))
                     .when_some(
                         self.quick_preview.as_ref().filter(|_| !quick_empty),
