@@ -732,7 +732,7 @@ impl TextLayout {
     fn row_ix(&self, offset: usize) -> usize {
         self.rows
             .iter()
-            .position(|row| row.range.start <= offset && (offset < row.range.end || row.last))
+            .position(|row| row.range.contains(&offset) || (row.last && offset == row.range.end))
             .unwrap_or(self.rows.len().saturating_sub(1))
     }
 
