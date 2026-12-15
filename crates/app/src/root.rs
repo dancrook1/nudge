@@ -3,6 +3,7 @@
 
 use crate::notes::NotesView;
 use crate::theme::Theme;
+use crate::ui;
 use crate::view::NudgeView;
 use gpui::{
     App, Bounds, ClickEvent, Context, Entity, Focusable, Global, KeyBinding, MouseButton, Task,
@@ -100,20 +101,16 @@ fn open(cx: &mut App) -> Option<Task<gpui::Result<WindowHandle<Root>>>> {
             titlebar: Some(TitlebarOptions {
                 title: Some("Nudge".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(14.), px(13.))),
+                traffic_light_position: Some(point(px(16.), px(16.))),
             }),
             window_min_size: Some(size(px(380.), px(320.))),
             ..Default::default()
         },
         |window, cx| {
-            cx.new(|cx| {
-                cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-                    .detach();
-                Root {
-                    tab: Tab::Tasks,
-                    tasks: cx.new(|cx| NudgeView::new(task_store, window, cx)),
-                    notes: cx.new(|cx| NotesView::new(note_store, window, cx)),
-                }
+            cx.new(|cx| Root {
+                tab: Tab::Tasks,
+                tasks: cx.new(|cx| NudgeView::new(task_store, window, cx)),
+                notes: cx.new(|cx| NotesView::new(note_store, window, cx)),
             })
         },
     ))
@@ -130,6 +127,7 @@ impl Root {
         cx.notify();
     }
 
+    /// One segment of the range pills: selected takes nd-selected on the raised track.
     fn tab_button(
         &self,
         tab: Tab,
@@ -140,14 +138,14 @@ impl Root {
         let on = self.tab == tab;
         div()
             .id(label)
-            .px(px(10.))
+            .px(px(12.))
             .py(px(3.))
-            .rounded(px(6.))
+            .rounded_full()
             .font_weight(gpui::FontWeight::MEDIUM)
-            .when(on, |el| el.bg(theme.muted).text_color(theme.foreground))
+            .when(on, |el| el.bg(theme.selected).text_color(theme.ink))
             .when(!on, |el| {
-                el.text_color(theme.muted_foreground)
-                    .hover(|el| el.text_color(theme.foreground))
+                el.text_color(theme.ink_soft)
+                    .hover(|el| el.text_color(theme.ink))
             })
             .cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -158,20 +156,13 @@ impl Root {
 }
 
 impl Render for Root {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(window.appearance());
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::get();
         let body = match self.tab {
             Tab::Tasks => self.tasks.clone().into_any_element(),
             Tab::Notes => self.notes.clone().into_any_element(),
         };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .font_family(".SystemUIFont")
-            .text_size(px(14.))
+        ui::window_root(theme)
             .on_action(
                 cx.listener(|this, _: &ShowTasks, window, cx| this.select(Tab::Tasks, window, cx)),
             )
@@ -184,18 +175,20 @@ impl Render for Root {
                 // Transparent title bar: drag the window from here.
                 div()
                     .id("titlebar")
-                    .h(px(38.))
+                    .h(px(44.))
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_end()
-                    .pr(px(14.))
+                    .pr(px(12.))
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
                     .child(
                         div()
                             .flex()
-                            .gap(px(2.))
-                            .text_size(px(12.))
+                            .p(px(3.))
+                            .rounded_full()
+                            .bg(theme.raised)
+                            .text_size(px(13.))
                             // Clicking a tab must not start a window drag.
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(self.tab_button(Tab::Tasks, "Tasks", theme, cx))

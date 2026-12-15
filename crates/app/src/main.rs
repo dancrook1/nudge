@@ -42,6 +42,7 @@ fn main() {
     app.on_reopen(root::show);
     app.run(|cx: &mut App| {
         cx.set_app_identity(APP_ID, "Nudge");
+        theme::load_fonts(cx);
         cx.bind_keys(input::bindings());
         cx.bind_keys(view::bindings());
         cx.bind_keys(notes::bindings());

@@ -4,7 +4,7 @@
 use crate::AppStore;
 use crate::input::{InputEvent, TextInput};
 use crate::system;
-use crate::theme::Theme;
+use crate::theme::{SANS, Theme};
 use crate::ui::{self, SNOOZE};
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, DisplayId, Entity, Focusable, Global, KeyBinding,
@@ -106,9 +106,7 @@ pub fn open(selection: &str, hide_after: bool, cx: &mut App) {
 /// How many lines the quote takes at the popup's width, at most three.
 fn quote_rows(selection: &str, cx: &App) -> usize {
     let width = px(WIDTH - 32. - 12.);
-    let mut wrapper = cx
-        .text_system()
-        .line_wrapper(font(".SystemUIFont"), px(QUOTE_SIZE));
+    let mut wrapper = cx.text_system().line_wrapper(font(SANS), px(QUOTE_SIZE));
     let mut rows = 0;
     for line in selection.lines() {
         let fragments = [LineFragment::text(line)];
@@ -178,8 +176,6 @@ impl RemindPopup {
             }
         })
         .detach();
-        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-            .detach();
 
         let editing_title = selection.is_empty();
         let focus = if editing_title { &title } else { &when };
@@ -232,9 +228,6 @@ impl RemindPopup {
             InputEvent::Changed if *input == self.when => {
                 let text = input.read(cx).text().to_owned();
                 self.preview = parse_when(&text, &ZonedDateTime::now());
-                let color = Theme::for_appearance(window.appearance()).info;
-                let highlight = self.preview.is_some().then_some((0..text.len(), color));
-                input.update(cx, |input, cx| input.set_highlight(highlight, cx));
                 self.error = None;
                 cx.notify();
             }
@@ -306,8 +299,8 @@ impl RemindPopup {
 }
 
 impl Render for RemindPopup {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(window.appearance());
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::get();
         let now = ZonedDateTime::now();
         let block_height = px(QUOTE_LINE * self.quote_rows as f32);
         let top = if self.editing_title {
@@ -322,10 +315,10 @@ impl Render for RemindPopup {
                 .h(block_height)
                 .pl(px(10.))
                 .border_l_2()
-                .border_color(theme.border)
+                .border_color(theme.line_strong)
                 .text_size(px(QUOTE_SIZE))
                 .line_height(px(QUOTE_LINE))
-                .text_color(theme.muted_foreground)
+                .text_color(theme.ink_soft)
                 .overflow_hidden()
                 .text_ellipsis()
                 .line_clamp(self.quote_rows)
@@ -342,22 +335,18 @@ impl Render for RemindPopup {
         let footer = match &self.error {
             Some(error) => ui::footer(ui::Notice::Error(error), theme),
             None => ui::footer(ui::Notice::Hints(hints.to_vec()), theme),
-        };
+        }
+        .border_t_1()
+        .border_color(theme.line);
 
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
+        ui::window_root(theme)
             .key_context("Remind")
             .on_action(cx.listener(Self::swap_title))
             .capture_key_down(cx.listener(Self::on_key_down))
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .font_family(".SystemUIFont")
-            .text_size(px(14.))
+            .bg(theme.panel_sheen())
             .rounded(px(12.))
             .border_1()
-            .border_color(theme.border)
+            .border_color(theme.line_strong)
             .overflow_hidden()
             .child(
                 div()
@@ -377,17 +366,18 @@ impl Render for RemindPopup {
                     .px(px(10.))
                     .py(px(9.))
                     .rounded(px(8.))
+                    .bg(theme.ground)
                     .border_1()
                     .border_color(if self.editing_title {
-                        theme.border
+                        theme.line
                     } else {
-                        theme.ring
+                        theme.line_strong
                     })
                     .child(
                         div()
                             .flex_none()
                             .text_size(px(13.))
-                            .text_color(theme.muted_foreground)
+                            .text_color(theme.ink_soft)
                             .child("Remind me"),
                     )
                     .child(
@@ -397,7 +387,7 @@ impl Render for RemindPopup {
                             .child(self.when.clone()),
                     )
                     .when_some(self.preview.as_ref(), |el, at| {
-                        el.child(ui::time_pill(describe(at.timestamp(), &now), theme))
+                        el.child(ui::time_chip(describe(at.timestamp(), &now), theme))
                     }),
             )
             .child(

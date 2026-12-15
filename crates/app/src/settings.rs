@@ -5,11 +5,12 @@ use crate::AppStore;
 use crate::hotkeys::{self, Combo, Refusal};
 use crate::root::CloseWindow;
 use crate::system::{self, Pane};
-use crate::theme::Theme;
+use crate::theme::{MONO, SANS, Theme};
+use crate::ui;
 use gpui::{
-    AnyWindowHandle, App, Bounds, BoxShadow, ClickEvent, Context, Div, FocusHandle, Global,
-    KeyBinding, Keystroke, MouseButton, Subscription, TitlebarOptions, Window, WindowBounds,
-    WindowHandle, WindowOptions, actions, div, point, prelude::*, px, size,
+    AnyWindowHandle, App, Bounds, BoxShadow, ClickEvent, Context, Div, FocusHandle, FontWeight,
+    Global, KeyBinding, Keystroke, MouseButton, Subscription, TitlebarOptions, Window,
+    WindowBounds, WindowHandle, WindowOptions, actions, div, point, prelude::*, px, size,
 };
 use nudge_core::{Hotkey, Store};
 use std::{rc::Rc, time::Duration};
@@ -21,7 +22,7 @@ pub fn bindings() -> Vec<KeyBinding> {
 }
 
 const WIDTH: f32 = 460.;
-const HEIGHT: f32 = 384.;
+const HEIGHT: f32 = 436.;
 
 struct SettingsWindow(WindowHandle<SettingsView>);
 
@@ -89,8 +90,6 @@ impl SettingsView {
     fn new(store: Rc<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-            .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.stop_recording(cx);
@@ -238,8 +237,8 @@ impl SettingsView {
         let clearable = matches!(state, KeyBox::Keys(_) | KeyBox::Problem { .. })
             && hotkeys::current(&self.store, hotkey).is_some();
         let (description, description_color) = match &state {
-            KeyBox::Problem { message, .. } => (message.clone(), theme.destructive),
-            _ => (info.description.to_owned(), theme.muted_foreground),
+            KeyBox::Problem { message, .. } => (message.clone(), theme.late),
+            _ => (info.description.to_owned(), theme.ink_soft),
         };
 
         let key = div()
@@ -249,42 +248,41 @@ impl SettingsView {
             .py(px(5.))
             .flex()
             .justify_center()
-            .rounded(px(6.))
+            .rounded(px(8.))
             .border_1()
+            .font_family(MONO)
             .text_size(px(12.))
             .cursor_pointer()
             .on_click(
                 cx.listener(move |this, _: &ClickEvent, _, cx| this.start_recording(hotkey, cx)),
             );
         let key = match state {
+            // The focus ring: 2px of white.
             KeyBox::Recording => key
-                .bg(theme.background)
-                .border_color(theme.info)
-                .text_color(theme.info)
+                .bg(theme.raised)
+                .border_color(theme.ink)
+                .text_color(theme.ink)
+                .font_family(SANS)
                 .shadow(vec![BoxShadow {
-                    color: theme.info_surface,
+                    color: theme.ink,
                     offset: point(px(0.), px(0.)),
                     blur_radius: px(0.),
-                    spread_radius: px(3.),
+                    spread_radius: px(1.),
                     inset: false,
                 }])
                 .child("Press keys…"),
             KeyBox::Keys(keys) => key
-                .bg(theme.muted)
-                .border_color(theme.border)
-                .font_family("Menlo")
+                .bg(theme.raised)
+                .border_color(theme.line_strong)
+                .text_color(theme.ink_code)
                 .child(keys),
             KeyBox::Off => key
-                .bg(theme.background)
-                .border_color(theme.border)
-                .text_color(theme.muted_foreground)
-                .font_family("Menlo")
+                .border_color(theme.line_strong)
+                .text_color(theme.ink_faint)
                 .child("None"),
             KeyBox::Problem { keys, .. } => key
-                .bg(theme.background)
-                .border_color(theme.destructive)
-                .text_color(theme.destructive)
-                .font_family("Menlo")
+                .border_color(theme.late)
+                .text_color(theme.late)
                 .child(keys),
         };
 
@@ -295,11 +293,11 @@ impl SettingsView {
                 div()
                     .id(hotkey.as_str())
                     .w(px(14.))
-                    .text_size(px(12.))
-                    .text_color(theme.muted_foreground)
+                    .text_size(px(13.))
+                    .text_color(theme.ink_faint)
                     .when(clearable, |el| {
                         el.cursor_pointer()
-                            .hover(|el| el.text_color(theme.foreground))
+                            .hover(|el| el.text_color(theme.ink))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.clear(hotkey, cx)
                             }))
@@ -309,40 +307,62 @@ impl SettingsView {
     }
 }
 
+/// A settings row: title and meta on the left, the control on the right.
+/// Rows after the first in a group get a hairline above.
 fn row() -> Div {
     div()
         .flex()
         .items_center()
         .gap(px(12.))
-        .px(px(22.))
-        .py(px(8.))
-        .min_h(px(44.))
+        .px(px(16.))
+        .py(px(10.))
+        .min_h(px(52.))
 }
 
 fn text(label: &'static str, description: String, color: gpui::Hsla) -> Div {
     div()
         .flex_1()
         .min_w_0()
-        .child(div().line_height(px(18.)).child(label))
         .child(
             div()
-                .text_size(px(12.))
-                .line_height(px(16.))
+                .line_height(px(20.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(label),
+        )
+        .child(
+            div()
+                .text_size(px(13.))
+                .line_height(px(18.))
                 .text_color(color)
                 .child(description),
         )
 }
 
-fn heading(label: &'static str, theme: Theme) -> Div {
+/// A labelled panel of rows split by hairlines.
+fn group(label: &'static str, rows: impl IntoIterator<Item = Div>, theme: Theme) -> Div {
     div()
-        .px(px(22.))
-        .pt(px(14.))
-        .pb(px(6.))
-        .text_size(px(12.))
-        .line_height(px(16.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(theme.muted_foreground)
-        .child(label)
+        .flex()
+        .flex_col()
+        .px(px(16.))
+        .child(
+            div()
+                .px(px(4.))
+                .pt(px(12.))
+                .pb(px(8.))
+                .text_size(px(12.))
+                .text_color(theme.ink_soft)
+                .child(label),
+        )
+        .child(
+            div()
+                .rounded(px(12.))
+                .bg(theme.panel)
+                .border_1()
+                .border_color(theme.line)
+                .children(rows.into_iter().enumerate().map(|(ix, row)| {
+                    row.when(ix > 0, |el| el.border_t_1().border_color(theme.line))
+                })),
+        )
 }
 
 fn permission_row(
@@ -354,55 +374,36 @@ fn permission_row(
 ) -> Div {
     let status = if allowed {
         div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .text_size(px(12.))
-            .text_color(theme.muted_foreground)
-            .child(div().size(px(7.)).rounded_full().bg(theme.success))
+            .text_size(px(13.))
+            .text_color(theme.ink_soft)
             .child("Allowed")
             .into_any_element()
     } else {
-        div()
+        ui::ghost_pill(theme)
             .id(label)
-            .px(px(10.))
-            .py(px(4.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(theme.border)
-            .text_size(px(12.))
-            .cursor_pointer()
-            .hover(|el| el.bg(theme.accent))
             .on_click(move |_, _, _| system::open_privacy_pane(pane))
             .child("Open System Settings")
             .into_any_element()
     };
     row()
-        .child(text(label, description.to_owned(), theme.muted_foreground))
+        .child(text(label, description.to_owned(), theme.ink_soft))
         .child(status)
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(window.appearance());
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::get();
         let accessibility = if self.accessibility {
             "To copy your selection."
         } else {
             "Without it, the clipboard is used instead."
         };
-        let mut shortcuts = div();
-        for hotkey in Hotkey::ALL {
-            shortcuts = shortcuts.child(self.shortcut_row(hotkey, theme, cx));
-        }
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
+        let shortcuts: Vec<Div> = Hotkey::ALL
+            .into_iter()
+            .map(|hotkey| self.shortcut_row(hotkey, theme, cx))
+            .collect();
+        ui::window_root(theme)
             .track_focus(&self.focus)
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .font_family(".SystemUIFont")
-            .text_size(px(14.))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             // A click anywhere else ends recording. A key box click starts it again on mouse up.
             .on_mouse_down(
@@ -417,26 +418,29 @@ impl Render for SettingsView {
                     .items_center()
                     .justify_center()
                     .text_size(px(13.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
                     .child("Settings"),
             )
-            .child(heading("Shortcuts, work in any app", theme))
-            .child(shortcuts)
-            .child(div().my(px(6.)).border_t_1().border_color(theme.border))
-            .child(heading("Permissions", theme))
-            .child(permission_row(
-                "Screen Recording",
-                "For screenshots.",
-                self.screen_recording,
-                Pane::ScreenRecording,
-                theme,
-            ))
-            .child(permission_row(
-                "Accessibility",
-                accessibility,
-                self.accessibility,
-                Pane::Accessibility,
+            .child(group("Shortcuts, work in any app", shortcuts, theme))
+            .child(group(
+                "Permissions",
+                [
+                    permission_row(
+                        "Screen Recording",
+                        "For screenshots.",
+                        self.screen_recording,
+                        Pane::ScreenRecording,
+                        theme,
+                    ),
+                    permission_row(
+                        "Accessibility",
+                        accessibility,
+                        self.accessibility,
+                        Pane::Accessibility,
+                        theme,
+                    ),
+                ],
                 theme,
             ))
     }
