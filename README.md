@@ -6,6 +6,9 @@ notification when each one is due.
 
 Rust, [GPUI](https://gpui.rs) and SQLite. No accounts and no network.
 
+The app is dark only and bundles Inter and Geist Mono, both under the SIL
+Open Font License. The licences sit next to the fonts in `assets/fonts`.
+
 ## Build and run
 
 ```sh

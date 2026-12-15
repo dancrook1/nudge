@@ -1,5 +1,5 @@
 use crate::input::{InputEvent, TextInput};
-use crate::theme::Theme;
+use crate::theme::{MONO, Theme};
 use crate::ui::{self, Notice, SNOOZE};
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable, KeyBinding,
@@ -162,8 +162,6 @@ impl NudgeView {
             }
         })
         .detach();
-        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-            .detach();
 
         // Agents write from other processes. Poll the cheap version counter.
         cx.spawn(async move |this, cx| {
@@ -617,7 +615,7 @@ impl NudgeView {
             InputEvent::Changed => {
                 let parsed = split_quick_add(&text, &ZonedDateTime::now());
                 self.quick_preview = parsed.at;
-                let color = Theme::for_appearance(window.appearance()).info;
+                let color = Theme::get().ink_soft;
                 let highlight = parsed.phrase_start.map(|start| (start..text.len(), color));
                 input.update(cx, |input, cx| input.set_highlight(highlight, cx));
                 cx.notify();
@@ -674,7 +672,7 @@ impl NudgeView {
             (InputEvent::Changed, Field::Title) => {
                 let parsed = split_quick_add(&text, &now);
                 self.editor_preview = parsed.at;
-                let color = Theme::for_appearance(window.appearance()).info;
+                let color = Theme::get().ink_soft;
                 let highlight = parsed.phrase_start.map(|start| (start..text.len(), color));
                 input.update(cx, |input, cx| input.set_highlight(highlight, cx));
                 cx.notify();
@@ -785,13 +783,17 @@ impl NudgeView {
             .size(px(16.))
             .rounded(px(4.))
             .border_1()
-            .border_color(if done { theme.border } else { theme.control })
-            .when(done, |el| el.bg(theme.border))
+            .border_color(if done {
+                theme.line_strong
+            } else {
+                theme.ink_faint
+            })
+            .when(done, |el| el.bg(theme.selected))
             .flex()
             .items_center()
             .justify_center()
             .text_size(px(11.))
-            .text_color(theme.muted_foreground)
+            .text_color(theme.ink_soft)
             .when(done, |el| el.child("✓"))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -807,9 +809,7 @@ impl NudgeView {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .when(done, |el| {
-                    el.line_through().text_color(theme.muted_foreground)
-                })
+                .when(done, |el| el.line_through().text_color(theme.ink_soft))
                 .child(task.title.as_str().to_owned())
                 .into_any_element()
         };
@@ -821,14 +821,14 @@ impl NudgeView {
             .items_center()
             .gap(px(12.))
             .h(px(36.))
-            .mx(px(12.))
-            .px(px(10.))
-            .when(open, |el| el.rounded_t(px(8.)).bg(open_surface(theme)))
+            .mx(px(8.))
+            .px(px(12.))
+            .when(open, |el| el.rounded_t(px(8.)).bg(theme.raised))
             .when(!open, |el| {
-                el.rounded(px(6.))
-                    .when(selected, |el| el.bg(theme.accent))
+                el.rounded(px(8.))
+                    .when(selected, |el| el.bg(theme.raised))
                     .when(!selected, |el| {
-                        el.hover(|el| el.bg(theme.accent.opacity(0.5)))
+                        el.hover(|el| el.bg(theme.raised.opacity(0.6)))
                     })
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -843,11 +843,20 @@ impl NudgeView {
             .child(checkbox)
             .child(title)
             .when_some(agent_name(task), |el, name| {
+                // An agent's client name is an id, so it gets the code chip.
                 el.child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
-                        .text_color(theme.muted_foreground)
+                        .px(px(5.))
+                        .rounded(px(4.))
+                        .bg(if selected || open {
+                            theme.selected
+                        } else {
+                            theme.raised
+                        })
+                        .font_family(MONO)
+                        .text_size(px(11.))
+                        .text_color(theme.ink_code)
                         .child(name),
                 )
             })
@@ -855,8 +864,9 @@ impl NudgeView {
                 el.child(
                     div()
                         .flex_none()
+                        .font_family(MONO)
                         .text_size(px(12.))
-                        .text_color(theme.muted_foreground)
+                        .text_color(theme.ink_soft)
                         .child(progress),
                 )
             })
@@ -864,17 +874,11 @@ impl NudgeView {
                 el.child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
-                        .when(late, |el| {
-                            el.text_color(theme.destructive)
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                        })
-                        .when(!late, |el| {
-                            el.text_color(if editing {
-                                theme.info
-                            } else {
-                                theme.muted_foreground
-                            })
+                        .text_size(px(13.))
+                        .text_color(match (late, editing) {
+                            (true, _) => theme.late,
+                            (false, true) => theme.ink,
+                            (false, false) => theme.ink_soft,
                         })
                         .child(label),
                 )
@@ -898,15 +902,19 @@ impl NudgeView {
             div()
                 .flex_none()
                 .size(px(14.))
-                .rounded(px(3.))
+                .rounded(px(4.))
                 .border_1()
-                .border_color(if done { theme.border } else { theme.control })
-                .when(done, |el| el.bg(theme.border).child("✓"))
+                .border_color(if done {
+                    theme.line_strong
+                } else {
+                    theme.ink_faint
+                })
+                .when(done, |el| el.bg(theme.selected).child("✓"))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_size(px(9.))
-                .text_color(theme.muted_foreground)
+                .text_color(theme.ink_soft)
         };
         let line = || {
             div()
@@ -915,7 +923,7 @@ impl NudgeView {
                 .gap(px(10.))
                 .h(px(28.))
                 .px(px(8.))
-                .rounded(px(6.))
+                .rounded(px(8.))
         };
 
         let steps = task.steps.iter().map(|step| {
@@ -928,15 +936,15 @@ impl NudgeView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .when(step.done, |el| {
-                        el.line_through().text_color(theme.muted_foreground)
-                    })
+                    .when(step.done, |el| el.line_through().text_color(theme.ink_soft))
                     .child(step.title.as_str().to_owned())
                     .into_any_element()
             };
             line()
                 .id(ElementId::NamedInteger("step".into(), id.0 as u64))
-                .when(list_focused && cursor == Some(id), |el| el.bg(theme.border))
+                .when(list_focused && cursor == Some(id), |el| {
+                    el.bg(theme.selected)
+                })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     if let Some(open) = this.open {
                         this.open = Some(Open {
@@ -962,19 +970,14 @@ impl NudgeView {
         let add = if editing == Some(Field::NewStep) {
             line()
                 .id("add-step")
-                .child(
-                    div()
-                        .w(px(14.))
-                        .text_color(theme.muted_foreground)
-                        .child("+"),
-                )
+                .child(div().w(px(14.)).text_color(theme.ink_faint).child("+"))
                 .child(div().flex_1().child(self.editor.clone()))
         } else {
             line()
                 .id("add-step")
-                .text_color(theme.muted_foreground)
+                .text_color(theme.ink_soft)
                 .cursor_pointer()
-                .hover(|el| el.bg(theme.border))
+                .hover(|el| el.bg(theme.selected))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.start_editing(task_id, Field::NewStep, String::new(), window, cx);
                 }))
@@ -984,13 +987,13 @@ impl NudgeView {
 
         div()
             .flex_none()
-            .mx(px(12.))
+            .mx(px(8.))
             .mb(px(4.))
-            .pl(px(30.))
-            .pr(px(10.))
+            .pl(px(32.))
+            .pr(px(12.))
             .pb(px(8.))
             .rounded_b(px(8.))
-            .bg(open_surface(theme))
+            .bg(theme.raised)
             .flex()
             .flex_col()
             .when(!task.notes.is_empty(), |el| {
@@ -998,8 +1001,8 @@ impl NudgeView {
                     div()
                         .px(px(8.))
                         .pb(px(6.))
-                        .text_size(px(12.))
-                        .text_color(theme.muted_foreground)
+                        .text_size(px(13.))
+                        .text_color(theme.ink_soft)
                         .child(task.notes.clone()),
                 )
             })
@@ -1013,11 +1016,12 @@ impl NudgeView {
         div()
             .flex_none()
             .flex()
+            .flex_wrap()
             .gap(px(6.))
-            .pl(px(50.))
-            .pr(px(22.))
-            .pt(px(4.))
-            .pb(px(8.))
+            .pl(px(48.))
+            .pr(px(20.))
+            .pt(px(6.))
+            .pb(px(10.))
             .children(SNOOZE.iter().map(|&(key, label, phrase)| {
                 chip(key, label)
                     .id(SharedString::from(format!("snooze-{key}")))
@@ -1092,11 +1096,6 @@ pub fn moved<T: PartialEq + Copy>(ids: &[T], current: Option<T>, delta: isize) -
     }
 }
 
-/// The open task's row and steps sit on this, a step lighter than the list.
-fn open_surface(theme: Theme) -> gpui::Hsla {
-    theme.accent.opacity(0.6)
-}
-
 fn agent_name(task: &Task) -> Option<String> {
     match &task.author {
         Author::You => None,
@@ -1122,7 +1121,7 @@ impl Focusable for NudgeView {
 
 impl Render for NudgeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(window.appearance());
+        let theme = Theme::get();
         let list_focused = self.list_focus.is_focused(window);
         let adding = self.quick_add.focus_handle(cx).is_focused(window);
         let quick_empty = self.quick_add.read(cx).text().is_empty();
@@ -1134,8 +1133,8 @@ impl Render for NudgeView {
             .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .mt(px(6.))
-            .pb(px(12.))
+            .pt(px(2.))
+            .pb(px(8.))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
@@ -1155,28 +1154,21 @@ impl Render for NudgeView {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(6.))
-                    .text_color(theme.muted_foreground)
-                    .child("Nothing to do.")
+                    .gap(px(4.))
+                    .child(div().text_size(px(18.)).child("Nothing to do"))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(13.))
+                            .text_color(theme.ink_soft)
                             .child("Type above, or ask an agent to add something."),
                     ),
             );
         }
         for item in items {
             list = list.child(match item {
-                Item::Header(section) => div()
-                    .flex_none()
-                    .px(px(22.))
-                    .pt(px(16.))
-                    .pb(px(4.))
-                    .text_size(px(12.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(theme.muted_foreground)
-                    .child(section.label())
-                    .into_any_element(),
+                Item::Header(section) => {
+                    ui::section_label(section.label(), theme).into_any_element()
+                }
                 Item::Row(section, task) => self.render_row(section, task, theme, list_focused, cx),
                 Item::Detail(task) => self.render_detail(task, theme, list_focused, cx),
                 Item::SnoozeStrip(id) => self.render_snooze_strip(id, theme, cx),
@@ -1194,10 +1186,6 @@ impl Render for NudgeView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .font_family(".SystemUIFont")
-            .text_size(px(14.))
             .key_context(if list_focused { "TaskList" } else { "Nudge" })
             .track_focus(&self.list_focus)
             .on_action(cx.listener(Self::select_next))
@@ -1215,38 +1203,50 @@ impl Render for NudgeView {
             .on_action(cx.listener(Self::toggle_hints))
             .on_key_down(cx.listener(Self::on_key_down))
             .child(
-                // Lined up with the rows: "+" sits in the checkbox column and
-                // typed text starts where task titles do.
-                div()
+                ui::panel(theme)
+                    .flex_1()
+                    .min_h_0()
                     .mx(px(12.))
                     .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .px(px(9.))
-                    .py(px(9.))
-                    .rounded(px(8.))
-                    .bg(theme.card)
-                    .border_1()
-                    .border_color(if adding { theme.ring } else { theme.border })
-                    .shadow_xs()
+                    .flex_col()
                     .child(
+                        // Lined up with the rows: "+" sits in the checkbox column and
+                        // typed text starts where task titles do.
                         div()
                             .flex_none()
-                            .w(px(16.))
                             .flex()
-                            .justify_center()
-                            .text_color(theme.ring)
-                            .child("+"),
+                            .items_center()
+                            .gap(px(12.))
+                            .h(px(48.))
+                            .px(px(20.))
+                            .border_b_1()
+                            .border_color(if adding {
+                                theme.line_strong
+                            } else {
+                                theme.line
+                            })
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(16.))
+                                    .flex()
+                                    .justify_center()
+                                    .text_color(if adding { theme.ink } else { theme.ink_faint })
+                                    .child("+"),
+                            )
+                            .child(div().flex_1().child(self.quick_add.clone()))
+                            .when_some(
+                                self.quick_preview.as_ref().filter(|_| !quick_empty),
+                                |el, at| {
+                                    el.child(ui::time_chip(
+                                        describe(at.timestamp(), &self.now),
+                                        theme,
+                                    ))
+                                },
+                            ),
                     )
-                    .child(div().flex_1().child(self.quick_add.clone()))
-                    .when_some(
-                        self.quick_preview.as_ref().filter(|_| !quick_empty),
-                        |el, at| {
-                            el.child(ui::time_pill(describe(at.timestamp(), &self.now), theme))
-                        },
-                    ),
+                    .child(list),
             )
-            .child(list)
             .child(footer)
     }
 }

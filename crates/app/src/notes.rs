@@ -102,8 +102,6 @@ impl NotesView {
         cx.subscribe_in(&title, window, Self::on_title_event)
             .detach();
         cx.subscribe_in(&body, window, Self::on_body_event).detach();
-        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-            .detach();
 
         cx.spawn(async move |this, cx| {
             loop {
@@ -490,7 +488,7 @@ impl NotesView {
                     el.rounded(px(4.))
                         .overflow_hidden()
                         .border_1()
-                        .border_color(theme.border)
+                        .border_color(theme.line_strong)
                         .child(
                             img(self.shot_path(&shot.file))
                                 .size_full()
@@ -504,13 +502,13 @@ impl NotesView {
             .flex()
             .items_center()
             .gap(px(12.))
-            .h(px(36.))
-            .mx(px(12.))
-            .px(px(10.))
-            .rounded(px(6.))
-            .when(selected, |el| el.bg(theme.accent))
+            .h(px(40.))
+            .mx(px(8.))
+            .px(px(12.))
+            .rounded(px(8.))
+            .when(selected, |el| el.bg(theme.raised))
             .when(!selected, |el| {
-                el.hover(|el| el.bg(theme.accent.opacity(0.5)))
+                el.hover(|el| el.bg(theme.raised.opacity(0.6)))
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 {
@@ -527,7 +525,7 @@ impl NotesView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .when(title.is_empty(), |el| el.text_color(theme.muted_foreground))
+                    .when(title.is_empty(), |el| el.text_color(theme.ink_soft))
                     .child(if title.is_empty() {
                         "Untitled".to_owned()
                     } else {
@@ -537,8 +535,8 @@ impl NotesView {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(12.))
-                    .text_color(theme.muted_foreground)
+                    .text_size(px(13.))
+                    .text_color(theme.ink_soft)
                     .child(list_time(note.created_at, &self.now)),
             )
             .into_any_element()
@@ -547,18 +545,6 @@ impl NotesView {
     fn render_list(&self, window: &Window, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
         let list_focused = self.list_focus.is_focused(window);
         let adding = self.new_note.focus_handle(cx).is_focused(window);
-        let header = |label: &'static str| {
-            div()
-                .flex_none()
-                .px(px(22.))
-                .pt(px(16.))
-                .pb(px(4.))
-                .text_size(px(12.))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme.muted_foreground)
-                .child(label)
-                .into_any_element()
-        };
 
         let mut list = div()
             .id("notes")
@@ -567,8 +553,8 @@ impl NotesView {
             .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.list_scroll)
-            .mt(px(6.))
-            .pb(px(12.));
+            .pt(px(2.))
+            .pb(px(8.));
         if self.notes.is_empty() {
             list = list.child(
                 div()
@@ -577,12 +563,12 @@ impl NotesView {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(6.))
-                    .text_color(theme.muted_foreground)
-                    .child("No notes yet.")
+                    .gap(px(4.))
+                    .child(div().text_size(px(18.)).child("No notes yet"))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(13.))
+                            .text_color(theme.ink_soft)
                             .child("Type above, or capture your screen from any app."),
                     ),
             );
@@ -591,38 +577,43 @@ impl NotesView {
         for note in &self.notes {
             let today = self.is_today(note);
             if current != Some(today) {
-                list = list.child(header(if today { "Today" } else { "Earlier" }));
+                list = list.child(ui::section_label(
+                    if today { "Today" } else { "Earlier" },
+                    theme,
+                ));
                 current = Some(today);
             }
             list = list.child(self.render_row(note, theme, list_focused, cx));
         }
 
-        div()
+        ui::panel(theme)
             .flex_1()
             .min_h_0()
+            .mx(px(12.))
             .flex()
             .flex_col()
             .child(
                 // Matches quick add on the Tasks tab.
                 div()
-                    .mx(px(12.))
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .px(px(9.))
-                    .py(px(9.))
-                    .rounded(px(8.))
-                    .bg(theme.card)
-                    .border_1()
-                    .border_color(if adding { theme.ring } else { theme.border })
-                    .shadow_xs()
+                    .h(px(48.))
+                    .px(px(20.))
+                    .border_b_1()
+                    .border_color(if adding {
+                        theme.line_strong
+                    } else {
+                        theme.line
+                    })
                     .child(
                         div()
                             .flex_none()
                             .w(px(16.))
                             .flex()
                             .justify_center()
-                            .text_color(theme.ring)
+                            .text_color(if adding { theme.ink } else { theme.ink_faint })
                             .child("+"),
                     )
                     .child(div().flex_1().child(self.new_note.clone())),
@@ -649,7 +640,8 @@ impl NotesView {
             meta.push_str(&format!(" · {shots} {noun}"));
         }
         // Full width, never larger than the capture itself.
-        let room = window.viewport_size().width - px(44.);
+        // The window less the panel's margins, border and padding.
+        let room = window.viewport_size().width - px(66.);
         let scale = window.scale_factor();
         let pictures = note.shots.iter().map(|shot| {
             let path = self.shot_path(&shot.file);
@@ -665,10 +657,10 @@ impl NotesView {
                 .flex_none()
                 .w(width)
                 .h(height)
-                .rounded(px(6.))
+                .rounded(px(8.))
                 .overflow_hidden()
                 .border_1()
-                .border_color(theme.border)
+                .border_color(theme.line)
                 .cursor_pointer()
                 .on_click(move |_, _, _| system::open_file(&path))
                 .child(
@@ -678,15 +670,15 @@ impl NotesView {
                 )
         });
 
-        div()
+        let page = div()
             .id("note")
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .flex()
             .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.note_scroll)
-            .pb(px(22.))
+            .pt(px(16.))
+            .pb(px(20.))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
@@ -700,27 +692,25 @@ impl NotesView {
             .child(
                 div()
                     .flex_none()
-                    .px(px(22.))
-                    .pt(px(6.))
+                    .px(px(20.))
                     .pb(px(2.))
                     .overflow_hidden()
-                    .text_size(px(20.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_size(px(24.))
                     .child(self.title.clone()),
             )
             .child(
                 div()
                     .flex_none()
-                    .px(px(22.))
-                    .pb(px(10.))
-                    .text_size(px(12.))
-                    .text_color(theme.muted_foreground)
+                    .px(px(20.))
+                    .pb(px(14.))
+                    .text_size(px(13.))
+                    .text_color(theme.ink_soft)
                     .child(meta),
             )
             .child(
                 div()
                     .flex_none()
-                    .px(px(22.))
+                    .px(px(20.))
                     .line_height(relative(1.5))
                     .child(self.body.clone()),
             )
@@ -730,10 +720,16 @@ impl NotesView {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .px(px(22.))
-                    .pt(px(14.))
+                    .px(px(20.))
+                    .pt(px(16.))
                     .children(pictures),
-            )
+            );
+        ui::panel(theme)
+            .flex_1()
+            .min_h_0()
+            .mx(px(12.))
+            .bg(theme.panel_sheen())
+            .child(page)
             .into_any_element()
     }
 }
@@ -750,7 +746,7 @@ impl Focusable for NotesView {
 
 impl Render for NotesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(window.appearance());
+        let theme = Theme::get();
         let open = self.open.and_then(|id| self.note(id)).cloned();
         let context = match &open {
             Some(_) if self.note_focus.is_focused(window) => "NoteOpen idle",

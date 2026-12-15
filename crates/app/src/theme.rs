@@ -1,69 +1,80 @@
-//! Neutral palette in the shadcn/ui and Vercel Geist style: greys do the work,
-//! blue marks a parsed time, red marks overdue, green marks a granted permission.
+//! The Nudge design system (`nd-` tokens in nudge-logo.pen): two greys of ink
+//! on near-black, Inter for everything and Geist Mono for times, keys and ids.
+//! Dark only. Colour is kept for the one state a glance must catch, a late task.
 
-use gpui::{Hsla, WindowAppearance, rgb};
+use gpui::{App, Background, Hsla, linear_color_stop, linear_gradient, rgb};
+use std::borrow::Cow;
+
+pub const SANS: &str = "Inter";
+pub const MONO: &str = "Geist Mono";
+
+/// Bundled so the app looks the same on a Mac without them installed.
+pub fn load_fonts(cx: &App) {
+    let fonts = [
+        include_bytes!("../../../assets/fonts/Inter-Regular.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/Inter-Medium.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/GeistMono-Regular.ttf").as_slice(),
+    ];
+    if let Err(e) = cx
+        .text_system()
+        .add_fonts(fonts.into_iter().map(Cow::Borrowed).collect())
+    {
+        eprintln!("nudge: loading fonts failed: {e}");
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Theme {
-    pub background: Hsla,
-    pub foreground: Hsla,
-    pub card: Hsla,
-    pub muted: Hsla,
-    pub muted_foreground: Hsla,
-    pub border: Hsla,
-    /// Selected row and hover.
-    pub accent: Hsla,
-    /// Focused input border.
-    pub ring: Hsla,
-    /// Empty checkbox border. At least 3:1 against the background and a selected row.
-    pub control: Hsla,
-    pub destructive: Hsla,
-    pub info: Hsla,
-    pub info_surface: Hsla,
-    pub success: Hsla,
+    /// Every window.
+    pub ground: Hsla,
+    /// Cards, panels, lists.
+    pub panel: Hsla,
+    /// Selected row, chips, the tab track.
+    pub raised: Hsla,
+    /// Selected tab, the step under the cursor.
+    pub selected: Hsla,
+    /// Claims, the primary pill.
+    pub ink: Hsla,
+    /// Times and code.
+    pub ink_code: Hsla,
+    /// Body, follow-ups, meta.
+    pub ink_soft: Hsla,
+    /// Glyphs, placeholders, empty checkboxes.
+    pub ink_faint: Hsla,
+    /// 1px hairlines.
+    pub line: Hsla,
+    /// Ghost pills, chip edges, a focused input. Nothing is brighter.
+    pub line_strong: Hsla,
+    /// A panel with 3% white over it: the lit end of the 125° sheen.
+    pub sheen: Hsla,
+    /// Overdue times and errors.
+    pub late: Hsla,
 }
 
 impl Theme {
-    pub fn for_appearance(appearance: WindowAppearance) -> Self {
-        match appearance {
-            WindowAppearance::Dark | WindowAppearance::VibrantDark => Self::dark(),
-            WindowAppearance::Light | WindowAppearance::VibrantLight => Self::light(),
+    pub fn get() -> Self {
+        Self {
+            ground: rgb(0x090909).into(),
+            panel: rgb(0x111111).into(),
+            raised: rgb(0x181818).into(),
+            selected: rgb(0x262626).into(),
+            ink: rgb(0xFFFFFF).into(),
+            ink_code: rgb(0xD8D8D8).into(),
+            ink_soft: rgb(0x858585).into(),
+            ink_faint: rgb(0x575757).into(),
+            line: rgb(0x212121).into(),
+            line_strong: rgb(0x2A2A2A).into(),
+            sheen: rgb(0x181818).into(),
+            late: rgb(0xFF6166).into(),
         }
     }
 
-    fn light() -> Self {
-        Self {
-            background: rgb(0xFFFFFF).into(),
-            foreground: rgb(0x0A0A0A).into(),
-            card: rgb(0xFFFFFF).into(),
-            muted: rgb(0xF5F5F5).into(),
-            muted_foreground: rgb(0x737373).into(),
-            border: rgb(0xE5E5E5).into(),
-            accent: rgb(0xF5F5F5).into(),
-            ring: rgb(0xA3A3A3).into(),
-            control: rgb(0x8A8A8A).into(),
-            destructive: rgb(0xDC2626).into(),
-            info: rgb(0x0068D6).into(),
-            info_surface: rgb(0xEBF5FF).into(),
-            success: rgb(0x16A34A).into(),
-        }
-    }
-
-    fn dark() -> Self {
-        Self {
-            background: rgb(0x0A0A0A).into(),
-            foreground: rgb(0xFAFAFA).into(),
-            card: rgb(0x111111).into(),
-            muted: rgb(0x1C1C1C).into(),
-            muted_foreground: rgb(0xA1A1A1).into(),
-            border: rgb(0x262626).into(),
-            accent: rgb(0x1C1C1C).into(),
-            ring: rgb(0x525252).into(),
-            control: rgb(0x737373).into(),
-            destructive: rgb(0xFF6166).into(),
-            info: rgb(0x52A8FF).into(),
-            info_surface: rgb(0x0F2540).into(),
-            success: rgb(0x22C55E).into(),
-        }
+    /// Detail panels fade from lit at the top left into plain panel.
+    pub fn panel_sheen(&self) -> Background {
+        linear_gradient(
+            125.,
+            linear_color_stop(self.sheen, 0.),
+            linear_color_stop(self.panel, 0.6),
+        )
     }
 }
