@@ -1,4 +1,6 @@
+mod hotkeys;
 mod input;
+mod system;
 mod theme;
 mod view;
 
