@@ -1,4 +1,7 @@
-use crate::{Author, NewTask, Reminder, Step, StepId, Task, TaskId, Title, View};
+use crate::{
+    Author, Binding, Hotkey, NewTask, Note, NoteId, Reminder, Shot, ShotId, Step, StepId, Task,
+    TaskId, Title, View,
+};
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::{collections::HashMap, fmt, path::Path, path::PathBuf, time::Duration};
@@ -44,12 +47,22 @@ pub struct Edit {
     pub reminder: Option<Option<Timestamp>>,
 }
 
+/// Fields left as `None` are untouched.
+#[derive(Default)]
+pub struct NoteEdit {
+    pub title: Option<String>,
+    pub body: Option<String>,
+}
+
 pub struct Store {
     conn: Connection,
+    shots_dir: PathBuf,
 }
 
 const COLUMNS: &str = "id, title, notes, remind_at, fired, done_at, created_at, author";
 const STEP_COLUMNS: &str = "id, task_id, title, done";
+const NOTE_COLUMNS: &str = "id, title, body, created_at";
+const SHOT_COLUMNS: &str = "id, note_id, file, created_at";
 
 impl Store {
     /// `NUDGE_DB` wins, so tests and experiments never touch the real list.
@@ -87,7 +100,12 @@ impl Store {
             std::thread::sleep(Duration::from_millis(20));
         }
         migrate(&conn)?;
-        Ok(Self { conn })
+        // Next to the database, so NUDGE_DB keeps tests off the real folder.
+        let shots_dir = path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("shots");
+        Ok(Self { conn, shots_dir })
     }
 
     pub fn add(&self, new: NewTask) -> Result<Task> {
@@ -307,6 +325,188 @@ impl Store {
         Ok(tasks)
     }
 
+    pub fn add_note(&self, title: &str, body: &str) -> Result<Note> {
+        let id: i64 = self.conn.query_row(
+            "INSERT INTO notes (title, body, created_at) VALUES (?1, ?2, ?3) RETURNING id",
+            params![title, body, Timestamp::now().as_second()],
+            |r| r.get(0),
+        )?;
+        self.note_or_corrupt(NoteId(id))
+    }
+
+    /// A new note holding one screenshot. `file` is a name inside [`Self::shots_dir`].
+    pub fn add_note_with_shot(&self, title: &str, file: &str) -> Result<Note> {
+        let now = Timestamp::now().as_second();
+        let tx = self.conn.unchecked_transaction()?;
+        let id: i64 = tx.query_row(
+            "INSERT INTO notes (title, body, created_at) VALUES (?1, '', ?2) RETURNING id",
+            params![title, now],
+            |r| r.get(0),
+        )?;
+        tx.execute(
+            "INSERT INTO shots (note_id, file, created_at) VALUES (?1, ?2, ?3)",
+            params![id, file, now],
+        )?;
+        tx.commit()?;
+        self.note_or_corrupt(NoteId(id))
+    }
+
+    pub fn get_note(&self, id: NoteId) -> Result<Option<Note>> {
+        let note = self
+            .conn
+            .query_row(
+                &format!("SELECT {NOTE_COLUMNS} FROM notes WHERE id = ?1"),
+                [id.0],
+                read_note,
+            )
+            .optional()?
+            .transpose()?;
+        Ok(self.with_shots(note.into_iter().collect())?.pop())
+    }
+
+    /// Newest first.
+    pub fn list_notes(&self) -> Result<Vec<Note>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {NOTE_COLUMNS} FROM notes ORDER BY created_at DESC, id DESC"
+        ))?;
+        let rows = stmt.query_map([], read_note)?;
+        self.with_shots(rows.map(|row| row?).collect::<Result<_>>()?)
+    }
+
+    pub fn edit_note(&self, id: NoteId, edit: NoteEdit) -> Result<Option<Note>> {
+        let tx = self.conn.unchecked_transaction()?;
+        if let Some(title) = &edit.title {
+            tx.execute(
+                "UPDATE notes SET title = ?2 WHERE id = ?1",
+                params![id.0, title],
+            )?;
+        }
+        if let Some(body) = &edit.body {
+            tx.execute(
+                "UPDATE notes SET body = ?2 WHERE id = ?1",
+                params![id.0, body],
+            )?;
+        }
+        tx.commit()?;
+        self.get_note(id)
+    }
+
+    /// Takes the note's shot rows with it. The image files stay until the next
+    /// [`Self::sweep_shots`], so an undo can still find them.
+    pub fn delete_note(&self, id: NoteId) -> Result<bool> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM notes WHERE id = ?1", [id.0])?
+            > 0)
+    }
+
+    /// Puts a deleted note back as it was, ids included.
+    pub fn restore_note(&self, note: &Note) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO notes (id, title, body, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                note.id.0,
+                note.title,
+                note.body,
+                note.created_at.as_second()
+            ],
+        )?;
+        for shot in &note.shots {
+            tx.execute(
+                "INSERT INTO shots (id, note_id, file, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![shot.id.0, note.id.0, shot.file, shot.created_at.as_second()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Where screenshot files live: a `shots` folder beside the database.
+    pub fn shots_dir(&self) -> &Path {
+        &self.shots_dir
+    }
+
+    /// Deletes files in [`Self::shots_dir`] that no shot names, and returns how
+    /// many went. Run it at launch only: an undo later in the session still
+    /// needs the files of deleted notes.
+    pub fn sweep_shots(&self) -> Result<usize> {
+        let entries = match std::fs::read_dir(&self.shots_dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e.into()),
+        };
+        let mut stmt = self.conn.prepare("SELECT file FROM shots")?;
+        let kept = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
+        let mut removed = 0;
+        for entry in entries {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let name = entry.file_name();
+            if !name.to_str().is_some_and(|name| kept.contains(name)) {
+                std::fs::remove_file(entry.path())?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
+    pub fn binding(&self, hotkey: Hotkey) -> Result<Binding> {
+        let keys: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT keys FROM hotkeys WHERE name = ?1",
+                [hotkey.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(match keys {
+            None => Binding::Default,
+            Some(None) => Binding::Cleared,
+            Some(Some(keys)) => Binding::Keys(keys),
+        })
+    }
+
+    /// `None` turns the shortcut off.
+    pub fn set_binding(&self, hotkey: Hotkey, keys: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO hotkeys (name, keys) VALUES (?1, ?2)
+             ON CONFLICT (name) DO UPDATE SET keys = excluded.keys",
+            params![hotkey.as_str(), keys],
+        )?;
+        Ok(())
+    }
+
+    fn note_or_corrupt(&self, id: NoteId) -> Result<Note> {
+        self.get_note(id)?
+            .ok_or_else(|| Error::Corrupt(format!("note {id} vanished after insert")))
+    }
+
+    /// Fills in each note's shots with one query.
+    fn with_shots(&self, mut notes: Vec<Note>) -> Result<Vec<Note>> {
+        if notes.is_empty() {
+            return Ok(notes);
+        }
+        let ids: Vec<String> = notes.iter().map(|n| n.id.0.to_string()).collect();
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {SHOT_COLUMNS} FROM shots WHERE note_id IN ({}) ORDER BY id",
+            ids.join(",")
+        ))?;
+        let mut by_note: HashMap<NoteId, Vec<Shot>> = HashMap::new();
+        for shot in stmt.query_map([], read_shot)? {
+            let shot = shot??;
+            by_note.entry(shot.note).or_default().push(shot);
+        }
+        for note in &mut notes {
+            note.shots = by_note.remove(&note.id).unwrap_or_default();
+        }
+        Ok(notes)
+    }
+
     /// Changes whenever another connection commits. Cheap enough to poll.
     pub fn version(&self) -> Result<i64> {
         Ok(self
@@ -351,7 +551,63 @@ fn migrate(conn: &Connection) -> Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 3 {
+        conn.execute_batch(
+            "BEGIN IMMEDIATE;
+             CREATE TABLE IF NOT EXISTS notes (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 title TEXT NOT NULL DEFAULT '',
+                 body TEXT NOT NULL DEFAULT '',
+                 created_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS shots (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 note_id INTEGER NOT NULL REFERENCES notes (id) ON DELETE CASCADE,
+                 file TEXT NOT NULL,
+                 created_at INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS shots_note ON shots (note_id);
+             -- No row: the built-in keys. A NULL keys: turned off.
+             CREATE TABLE IF NOT EXISTS hotkeys (
+                 name TEXT PRIMARY KEY,
+                 keys TEXT
+             );
+             PRAGMA user_version = 3;
+             COMMIT;",
+        )?;
+    }
     Ok(())
+}
+
+fn ts(what: &str, id: i64, secs: i64) -> Result<Timestamp> {
+    Timestamp::from_second(secs).map_err(|e| Error::Corrupt(format!("{what} {id}: {e}")))
+}
+
+fn read_note(row: &Row) -> rusqlite::Result<Result<Note>> {
+    let id: i64 = row.get(0)?;
+    let title: String = row.get(1)?;
+    let body: String = row.get(2)?;
+    let created_at: i64 = row.get(3)?;
+    Ok(ts("note", id, created_at).map(|created_at| Note {
+        id: NoteId(id),
+        title,
+        body,
+        created_at,
+        shots: Vec::new(),
+    }))
+}
+
+fn read_shot(row: &Row) -> rusqlite::Result<Result<Shot>> {
+    let id: i64 = row.get(0)?;
+    let note: i64 = row.get(1)?;
+    let file: String = row.get(2)?;
+    let created_at: i64 = row.get(3)?;
+    Ok(ts("shot", id, created_at).map(|created_at| Shot {
+        id: ShotId(id),
+        note: NoteId(note),
+        file,
+        created_at,
+    }))
 }
 
 /// Outer error is SQLite's, inner is ours, so `query_map` can carry both.
@@ -502,6 +758,118 @@ mod tests {
             s.add_step(task.id, Title::parse("new step").unwrap())
                 .unwrap()
                 .is_some()
+        );
+    }
+
+    #[test]
+    fn a_version_2_database_keeps_its_tasks_and_gains_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v2.db");
+        let v2 = Connection::open(&path).unwrap();
+        v2.execute_batch(
+            "CREATE TABLE tasks (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+                 notes TEXT NOT NULL DEFAULT '', remind_at INTEGER,
+                 fired INTEGER NOT NULL DEFAULT 0, done_at INTEGER,
+                 created_at INTEGER NOT NULL, author TEXT
+             );
+             CREATE TABLE steps (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 task_id INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+                 title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0
+             );
+             INSERT INTO tasks (title, created_at) VALUES ('kept', 0);
+             INSERT INTO steps (task_id, title) VALUES (1, 'kept step');
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+        drop(v2);
+
+        let s = Store::open(&path).unwrap();
+        let task = &s.list(View::Open).unwrap()[0];
+        assert_eq!(task.title.as_str(), "kept");
+        assert_eq!(task.steps[0].title.as_str(), "kept step");
+        s.add_note("new", "").unwrap();
+        assert_eq!(s.list_notes().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_restored_note_comes_back_with_its_shots() {
+        let (_dir, s) = store();
+        let note = s.add_note_with_shot("Screenshot 14:32", "a.png").unwrap();
+        s.edit_note(
+            note.id,
+            NoteEdit {
+                body: Some("sort code".into()),
+                ..NoteEdit::default()
+            },
+        )
+        .unwrap();
+        let before = s.get_note(note.id).unwrap().unwrap();
+        assert_eq!(before.shots.len(), 1);
+
+        assert!(s.delete_note(note.id).unwrap());
+        assert!(s.get_note(note.id).unwrap().is_none());
+        let orphans: i64 = s
+            .conn
+            .query_row("SELECT count(*) FROM shots", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(orphans, 0, "shot rows went with the note");
+
+        s.restore_note(&before).unwrap();
+        assert_eq!(s.get_note(note.id).unwrap().unwrap(), before);
+    }
+
+    #[test]
+    fn notes_list_newest_first() {
+        let (_dir, s) = store();
+        s.add_note("first", "").unwrap();
+        s.add_note_with_shot("second", "b.png").unwrap();
+        s.add_note("", "untitled body").unwrap();
+        let titles: Vec<_> = s
+            .list_notes()
+            .unwrap()
+            .into_iter()
+            .map(|n| n.title)
+            .collect();
+        assert_eq!(titles, ["", "second", "first"]);
+    }
+
+    #[test]
+    fn sweeping_shots_deletes_only_unreferenced_files() {
+        let (_dir, s) = store();
+        std::fs::create_dir_all(s.shots_dir()).unwrap();
+        for file in ["kept.png", "orphan.png"] {
+            std::fs::write(s.shots_dir().join(file), b"png").unwrap();
+        }
+        s.add_note_with_shot("kept", "kept.png").unwrap();
+
+        assert_eq!(s.sweep_shots().unwrap(), 1);
+        assert!(s.shots_dir().join("kept.png").exists());
+        assert!(!s.shots_dir().join("orphan.png").exists());
+    }
+
+    #[test]
+    fn bindings_round_trip() {
+        let (_dir, s) = store();
+        assert_eq!(s.binding(Hotkey::CaptureArea).unwrap(), Binding::Default);
+        s.set_binding(Hotkey::CaptureArea, Some("cmd-alt-4"))
+            .unwrap();
+        s.set_binding(Hotkey::RemindSelection, None).unwrap();
+        assert_eq!(
+            s.binding(Hotkey::CaptureArea).unwrap(),
+            Binding::Keys("cmd-alt-4".into())
+        );
+        assert_eq!(
+            s.binding(Hotkey::RemindSelection).unwrap(),
+            Binding::Cleared
+        );
+        assert_eq!(s.binding(Hotkey::CaptureScreen).unwrap(), Binding::Default);
+        s.set_binding(Hotkey::RemindSelection, Some("ctrl-shift-r"))
+            .unwrap();
+        assert_eq!(
+            s.binding(Hotkey::RemindSelection).unwrap(),
+            Binding::Keys("ctrl-shift-r".into())
         );
     }
 
