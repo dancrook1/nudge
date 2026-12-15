@@ -56,7 +56,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("n", FocusAdd, list),
         KeyBinding::new("/", FocusAdd, list),
         KeyBinding::new("escape", Dismiss, list),
-        KeyBinding::new("down", FocusList, Some("TextInput")),
+        KeyBinding::new("down", FocusList, Some("TextInput && !multiline")),
         KeyBinding::new("cmd-n", FocusAdd, None),
     ]
 }
