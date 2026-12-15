@@ -233,7 +233,7 @@ impl RemindPopup {
                 let text = input.read(cx).text().to_owned();
                 self.preview = parse_when(&text, &ZonedDateTime::now());
                 let color = Theme::for_appearance(window.appearance()).info;
-                let highlight = self.preview.is_some().then(|| (0..text.len(), color));
+                let highlight = self.preview.is_some().then_some((0..text.len(), color));
                 input.update(cx, |input, cx| input.set_highlight(highlight, cx));
                 self.error = None;
                 cx.notify();

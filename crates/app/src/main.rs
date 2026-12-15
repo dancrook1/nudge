@@ -3,6 +3,7 @@ mod input;
 mod notes;
 mod remind;
 mod root;
+mod settings;
 mod system;
 mod theme;
 mod ui;
@@ -46,9 +47,13 @@ fn main() {
         cx.bind_keys(notes::bindings());
         cx.bind_keys(remind::bindings());
         cx.bind_keys(root::bindings());
+        cx.bind_keys(settings::bindings());
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &settings::OpenSettings, cx| settings::show(cx));
         cx.set_menus([Menu::new("Nudge").items([
+            MenuItem::action("Settings…", settings::OpenSettings),
+            MenuItem::separator(),
             MenuItem::action("Close Window", root::CloseWindow),
             MenuItem::separator(),
             MenuItem::action("Quit Nudge", Quit),
