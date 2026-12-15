@@ -7,8 +7,18 @@ cargo build --release -p nudge -p nudge-mcp
 
 app=target/Nudge.app
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/nudge target/release/nudge-mcp "$app/Contents/MacOS/"
+
+# assets/icon.png is 1024px with the macOS grid margin already in it.
+iconset=target/Nudge.iconset
+rm -rf "$iconset"
+mkdir -p "$iconset"
+for size in 16 32 128 256 512; do
+  sips -z $size $size assets/icon.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
+  sips -z $((size * 2)) $((size * 2)) assets/icon.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/Nudge.icns"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -20,6 +30,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>Nudge</string>
   <key>CFBundleDisplayName</key><string>Nudge</string>
   <key>CFBundleExecutable</key><string>nudge</string>
+  <key>CFBundleIconFile</key><string>Nudge</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
