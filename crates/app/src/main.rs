@@ -1,6 +1,7 @@
 mod hotkeys;
 mod input;
 mod notes;
+mod remind;
 mod root;
 mod system;
 mod theme;
@@ -43,6 +44,7 @@ fn main() {
         cx.bind_keys(input::bindings());
         cx.bind_keys(view::bindings());
         cx.bind_keys(notes::bindings());
+        cx.bind_keys(remind::bindings());
         cx.bind_keys(root::bindings());
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         cx.on_action(|_: &Quit, cx| cx.quit());
@@ -78,7 +80,7 @@ fn on_hotkey(hotkey: Hotkey, cx: &mut App) {
     match hotkey {
         Hotkey::CaptureArea => notes::capture(Capture::Area, cx),
         Hotkey::CaptureScreen => notes::capture(Capture::Screen, cx),
-        Hotkey::RemindSelection => {}
+        Hotkey::RemindSelection => remind::on_hotkey(cx),
     }
 }
 

@@ -3,6 +3,7 @@
 
 use crate::AppStore;
 use crate::input::{InputEvent, TextInput};
+use crate::remind;
 use crate::root;
 use crate::system::{self, Capture};
 use crate::theme::Theme;
@@ -24,7 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-actions!(notes, [OpenNote, DeleteNote, CloseNote]);
+actions!(notes, [OpenNote, DeleteNote, CloseNote, RemindNote]);
 
 pub fn bindings() -> Vec<KeyBinding> {
     let list = Some("NoteList");
@@ -44,6 +45,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", Dismiss, list),
         KeyBinding::new("cmd-backspace", DeleteNote, idle),
         KeyBinding::new("escape", CloseNote, idle),
+        KeyBinding::new("cmd-r", RemindNote, Some("NoteOpen")),
     ]
 }
 
@@ -399,6 +401,13 @@ impl NotesView {
         self.close_note(window, cx);
     }
 
+    /// Makes a task from the open note, its title as the text to be reminded about.
+    fn remind(&mut self, _: &RemindNote, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(note) = self.open.and_then(|id| self.note(id)) {
+            remind::open(&note.title, false, cx);
+        }
+    }
+
     fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
         let Some((note, _)) = self.deleted.take() else {
             return;
@@ -694,6 +703,7 @@ impl NotesView {
                     .px(px(22.))
                     .pt(px(6.))
                     .pb(px(2.))
+                    .overflow_hidden()
                     .text_size(px(20.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(self.title.clone()),
@@ -777,6 +787,7 @@ impl Render for NotesView {
             .on_action(cx.listener(Self::close))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::remind))
             .on_action(cx.listener(Self::focus_new_note))
             .on_action(cx.listener(Self::on_focus_list))
             .on_action(cx.listener(Self::dismiss))
