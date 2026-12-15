@@ -1,7 +1,8 @@
 use crate::input::{InputEvent, TextInput};
 use crate::theme::Theme;
+use crate::ui::{self, Notice, SNOOZE};
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable, KeyBinding,
+    AnyElement, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable, KeyBinding,
     KeyDownEvent, MouseButton, ScrollHandle, SharedString, Window, actions, div, prelude::*, px,
 };
 use jiff::{Timestamp, ZonedDateTime};
@@ -11,11 +12,8 @@ use nudge_core::{
 };
 use std::time::{Duration, Instant};
 
-/// List footers show this many keys until "?" asks for the rest.
-const HINTS_SHOWN: usize = 4;
-
 /// How long the undo notice stays in the footer after a delete.
-const UNDO_FOR: Duration = Duration::from_secs(10);
+pub const UNDO_FOR: Duration = Duration::from_secs(10);
 
 actions!(
     nudge,
@@ -32,8 +30,7 @@ actions!(
         FocusList,
         Dismiss,
         Undo,
-        ToggleHints,
-        CloseWindow
+        ToggleHints
     ]
 );
 
@@ -56,18 +53,10 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("n", FocusAdd, list),
         KeyBinding::new("/", FocusAdd, list),
         KeyBinding::new("escape", Dismiss, list),
-        KeyBinding::new("down", FocusList, Some("TextInput")),
+        KeyBinding::new("down", FocusList, Some("TextInput && !multiline")),
         KeyBinding::new("cmd-n", FocusAdd, None),
     ]
 }
-
-/// Key, label, phrase handed to the time parser.
-const SNOOZE: [(&str, &str, &str); 4] = [
-    ("1", "15m", "in 15m"),
-    ("2", "1h", "in 1h"),
-    ("3", "3h", "in 3h"),
-    ("4", "Tomorrow", "tomorrow"),
-];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Section {
@@ -1020,27 +1009,7 @@ impl NudgeView {
     }
 
     fn render_snooze_strip(&self, id: TaskId, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let chip = |key: &str, label: &str| {
-            div()
-                .flex()
-                .gap(px(4.))
-                .px(px(9.))
-                .py(px(4.))
-                .rounded(px(6.))
-                .bg(theme.background)
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(12.))
-                .cursor_pointer()
-                .hover(|el| el.bg(theme.accent))
-                .child(
-                    div()
-                        .text_color(theme.muted_foreground)
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(key.to_owned()),
-                )
-                .child(label.to_owned())
-        };
+        let chip = |key: &str, label: &str| ui::chip(key, label, theme);
         div()
             .flex_none()
             .flex()
@@ -1064,26 +1033,6 @@ impl NudgeView {
                     })),
             )
             .into_any_element()
-    }
-
-    /// The hints with "? more" or "? less" added when the list is long.
-    fn footer_hints(
-        &self,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> impl Iterator<Item = (&'static str, &'static str)> {
-        let hints = self.hints(window, cx);
-        let toggle = match (hints.len() > HINTS_SHOWN, self.all_hints) {
-            (false, _) => None,
-            (true, false) => Some(("?", "more")),
-            (true, true) => Some(("?", "less")),
-        };
-        let shown = if self.all_hints {
-            hints.len()
-        } else {
-            HINTS_SHOWN
-        };
-        hints.iter().copied().take(shown).chain(toggle)
     }
 
     fn toggle_hints(&mut self, _: &ToggleHints, _: &mut Window, cx: &mut Context<Self>) {
@@ -1136,7 +1085,7 @@ impl NudgeView {
 
 /// The index `delta` places from `current`, kept inside the list. The first
 /// index when nothing is current.
-fn moved<T: PartialEq + Copy>(ids: &[T], current: Option<T>, delta: isize) -> usize {
+pub fn moved<T: PartialEq + Copy>(ids: &[T], current: Option<T>, delta: isize) -> usize {
     match current.and_then(|c| ids.iter().position(|x| *x == c)) {
         None => 0,
         Some(ix) => (ix as isize + delta).clamp(0, ids.len() as isize - 1) as usize,
@@ -1163,19 +1112,6 @@ fn ago(at: Timestamp, now: &ZonedDateTime) -> String {
         60..1440 => format!("{}h ago", mins / 60),
         _ => describe(at, now),
     }
-}
-
-fn kbd(key: &str, theme: Theme) -> Div {
-    div()
-        .px(px(5.))
-        .rounded(px(4.))
-        .bg(theme.muted)
-        .border_1()
-        .border_color(theme.border)
-        .text_color(theme.foreground)
-        .font_family("Menlo")
-        .text_size(px(10.))
-        .child(key.to_owned())
 }
 
 impl Focusable for NudgeView {
@@ -1247,45 +1183,12 @@ impl Render for NudgeView {
             });
         }
 
-        let footer = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(14.))
-            .px(px(22.))
-            .py(px(12.))
-            .border_t_1()
-            .border_color(theme.border)
-            .text_size(px(12.))
-            .text_color(theme.muted_foreground)
-            .map(|el| match (&self.error, &self.deleted) {
-                (Some(error), _) => {
-                    el.child(div().text_color(theme.destructive).child(error.clone()))
-                }
-                (None, Some((task, _))) => el.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .min_w_0()
-                        .child(
-                            div()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(format!("Deleted \"{}\"", task.title.as_str())),
-                        )
-                        .child(div().flex_none().ml(px(11.)).child(kbd("⌘Z", theme)))
-                        .child(div().flex_none().child("undo")),
-                ),
-                (None, None) => el.children(self.footer_hints(window, cx).map(|(key, label)| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .child(kbd(key, theme))
-                        .child(label)
-                })),
-            });
+        let notice = match (&self.error, &self.deleted) {
+            (Some(error), _) => Notice::Error(error),
+            (None, Some((task, _))) => Notice::Deleted(task.title.as_str()),
+            (None, None) => Notice::Hints(ui::fold_hints(self.hints(window, cx), self.all_hints)),
+        };
+        let footer = ui::footer(notice, theme);
 
         div()
             .size_full()
@@ -1311,16 +1214,6 @@ impl Render for NudgeView {
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::toggle_hints))
             .on_key_down(cx.listener(Self::on_key_down))
-            // The app keeps running after this, so reminders still fire.
-            .on_action(|_: &CloseWindow, window, _| window.remove_window())
-            .child(
-                // Transparent title bar: drag the window from here.
-                div()
-                    .id("titlebar")
-                    .h(px(38.))
-                    .flex_none()
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move()),
-            )
             .child(
                 // Lined up with the rows: "+" sits in the checkbox column and
                 // typed text starts where task titles do.
@@ -1349,18 +1242,7 @@ impl Render for NudgeView {
                     .when_some(
                         self.quick_preview.as_ref().filter(|_| !quick_empty),
                         |el, at| {
-                            el.child(
-                                div()
-                                    .flex_none()
-                                    .text_size(px(12.))
-                                    .px(px(8.))
-                                    .py(px(2.))
-                                    .rounded(px(6.))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .bg(theme.info_surface)
-                                    .text_color(theme.info)
-                                    .child(describe(at.timestamp(), &self.now)),
-                            )
+                            el.child(ui::time_pill(describe(at.timestamp(), &self.now), theme))
                         },
                     ),
             )

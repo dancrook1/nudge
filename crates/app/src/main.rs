@@ -1,14 +1,20 @@
+mod hotkeys;
 mod input;
+mod notes;
+mod remind;
+mod root;
+mod settings;
+mod system;
 mod theme;
+mod ui;
 mod view;
 
 use gpui::{
-    App, Bounds, KeyBinding, Menu, MenuItem, SystemNotification, SystemNotificationAction,
-    TitlebarOptions, WindowBounds, WindowOptions, actions, point, prelude::*, px, size,
+    App, Global, KeyBinding, Menu, MenuItem, SystemNotification, SystemNotificationAction, actions,
 };
 use gpui_platform::application;
 use jiff::{Timestamp, ZonedDateTime};
-use nudge_core::{Author, Edit, Store, Task, TaskId, parse_when};
+use nudge_core::{Author, Edit, Hotkey, Store, Task, TaskId, parse_when};
 use std::{
     rc::Rc,
     sync::{
@@ -17,9 +23,15 @@ use std::{
     },
     time::Duration,
 };
-use view::NudgeView;
+use system::Capture;
 
 actions!(nudge_app, [Quit]);
+
+/// The app's own connection, for work done with no window open: reminders,
+/// captures and shortcut settings.
+pub struct AppStore(pub Rc<Store>);
+
+impl Global for AppStore {}
 
 const APP_ID: &str = "app.nudge.Nudge";
 const TAG_PREFIX: &str = "task-";
@@ -27,22 +39,22 @@ const TAG_PREFIX: &str = "task-";
 fn main() {
     let app = application();
     // Clicking the Dock icon brings the window back after it was closed.
-    app.on_reopen(|cx| {
-        if cx.windows().is_empty() {
-            open_window(cx);
-        }
-    });
+    app.on_reopen(root::show);
     app.run(|cx: &mut App| {
         cx.set_app_identity(APP_ID, "Nudge");
         cx.bind_keys(input::bindings());
         cx.bind_keys(view::bindings());
-        cx.bind_keys([
-            KeyBinding::new("cmd-q", Quit, None),
-            KeyBinding::new("cmd-w", view::CloseWindow, None),
-        ]);
+        cx.bind_keys(notes::bindings());
+        cx.bind_keys(remind::bindings());
+        cx.bind_keys(root::bindings());
+        cx.bind_keys(settings::bindings());
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &settings::OpenSettings, cx| settings::show(cx));
         cx.set_menus([Menu::new("Nudge").items([
-            MenuItem::action("Close Window", view::CloseWindow),
+            MenuItem::action("Settings…", settings::OpenSettings),
+            MenuItem::separator(),
+            MenuItem::action("Close Window", root::CloseWindow),
             MenuItem::separator(),
             MenuItem::action("Quit Nudge", Quit),
         ])]);
@@ -58,35 +70,23 @@ fn main() {
                 return;
             }
         };
+        // Deleted notes keep their files for undo until the next launch.
+        if let Err(e) = store.sweep_shots() {
+            eprintln!("nudge: clearing old screenshots failed: {e}");
+        }
+        cx.set_global(AppStore(store.clone()));
+        hotkeys::start(&store, on_hotkey, cx);
         start_reminders(store, cx);
-        open_window(cx);
-        cx.activate(true);
+        root::show(cx);
     });
 }
 
-fn open_window(cx: &mut App) {
-    let store = match Store::open_default() {
-        Ok(store) => store,
-        Err(e) => {
-            eprintln!("nudge: {e}");
-            return;
-        }
-    };
-    let bounds = Bounds::centered(None, size(px(600.), px(640.)), cx);
-    cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Nudge".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(14.), px(13.))),
-            }),
-            window_min_size: Some(size(px(380.), px(320.))),
-            ..Default::default()
-        },
-        |window, cx| cx.new(|cx| NudgeView::new(store, window, cx)),
-    )
-    .detach_and_log_err(cx);
+fn on_hotkey(hotkey: Hotkey, cx: &mut App) {
+    match hotkey {
+        Hotkey::CaptureArea => notes::capture(Capture::Area, cx),
+        Hotkey::CaptureScreen => notes::capture(Capture::Screen, cx),
+        Hotkey::RemindSelection => remind::on_hotkey(cx),
+    }
 }
 
 /// Fires due reminders for as long as the app runs, window open or not.
@@ -137,10 +137,7 @@ fn start_reminders(store: Rc<Store>, cx: &mut App) {
                     .map(drop)
             }
             _ => {
-                if cx.windows().is_empty() {
-                    open_window(cx);
-                }
-                cx.activate(true);
+                root::show(cx);
                 Ok(())
             }
         };

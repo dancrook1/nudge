@@ -1,5 +1,5 @@
 //! Neutral palette in the shadcn/ui and Vercel Geist style: greys do the work,
-//! blue marks a parsed time, red marks overdue.
+//! blue marks a parsed time, red marks overdue, green marks a granted permission.
 
 use gpui::{Hsla, WindowAppearance, rgb};
 
@@ -20,6 +20,7 @@ pub struct Theme {
     pub destructive: Hsla,
     pub info: Hsla,
     pub info_surface: Hsla,
+    pub success: Hsla,
 }
 
 impl Theme {
@@ -44,6 +45,7 @@ impl Theme {
             destructive: rgb(0xDC2626).into(),
             info: rgb(0x0068D6).into(),
             info_surface: rgb(0xEBF5FF).into(),
+            success: rgb(0x16A34A).into(),
         }
     }
 
@@ -61,6 +63,7 @@ impl Theme {
             destructive: rgb(0xFF6166).into(),
             info: rgb(0x52A8FF).into(),
             info_surface: rgb(0x0F2540).into(),
+            success: rgb(0x22C55E).into(),
         }
     }
 }

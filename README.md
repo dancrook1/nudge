@@ -54,6 +54,8 @@ sends when it connects, and shows it on the row.
 
 | Where | Key | Does |
 | --- | --- | --- |
+| Anywhere | ⌘1 ⌘2 | Tasks or Notes |
+| Anywhere | ⌘, | Settings |
 | Anywhere | ⌘N | Focus quick add |
 | Quick add | ⏎ | Add. End the text with a time to set a reminder. |
 | Quick add | ⌘⏎ | Add, then open the task to type its steps |
@@ -69,11 +71,38 @@ sends when it connects, and shows it on the row.
 | Open task | j k, x, ⏎, ⌘⌫ | Move through, tick, edit and delete steps |
 | Open task | a | Add steps. ⏎ adds each one, ⏎ on an empty line or esc stops. |
 | Open task | esc | Close |
+| Notes | n or / | New note. Type a title and press ⏎. |
+| Notes | j k or ↑ ↓ | Move |
+| Notes | ⏎ | Open |
+| Notes | ⌘⌫ | Delete. ⌘Z within 10 seconds brings it back. |
+| Open note | ⌘R | Make a task from the note and pick its reminder time |
+| Open note | esc | Leave the text, then close the note |
+
+## Shortcuts that work in any app
+
+| Default | Does |
+| --- | --- |
+| ⌃⇧4 | Capture an area. Draw a box and it lands in a new note. |
+| ⌃⇧3 | Capture the display under the pointer into a new note. |
+| ⌃⇧R | Remind me about the selected text. Pick a time and it becomes a task. |
+
+Change or turn them off in Settings (⌘,). They need two macOS permissions:
+
+- Screen Recording, for the captures.
+- Accessibility, so Nudge can copy your selection. Without it Nudge uses
+  whatever is already on the clipboard.
+
+The bundle is signed ad hoc, so macOS forgets both permissions each time you
+rebuild. After `./scripts/bundle.sh`, allow them again in System Settings,
+under Privacy & Security.
 
 ## Data
 
 `~/Library/Application Support/Nudge/nudge.db`. Set `NUDGE_DB` to use another
 file, which is how the tests and experiments stay off your real list.
+
+Screenshots live in a `shots` folder next to the database. A deleted note
+keeps its files until the next launch, so ⌘Z can bring them back.
 
 ## Layout
 

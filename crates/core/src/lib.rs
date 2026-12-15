@@ -1,10 +1,10 @@
-//! Tasks, reminders and their SQLite store. Shared by the app and the MCP server,
-//! which talk to each other only through the database file.
+//! Tasks, reminders, notes and their SQLite store. Shared by the app and the
+//! MCP server, which talk to each other only through the database file.
 
 mod store;
 mod when;
 
-pub use store::{Edit, Error, Store};
+pub use store::{Edit, Error, NoteEdit, Store};
 pub use when::{QuickAdd, describe, parse_when, split_quick_add};
 
 use jiff::Timestamp;
@@ -122,4 +122,72 @@ pub struct NewTask {
 pub enum View {
     Open,
     Done,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NoteId(pub i64);
+
+impl fmt::Display for NoteId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ShotId(pub i64);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub id: NoteId,
+    /// May be empty. The list shows "Untitled".
+    pub title: String,
+    pub body: String,
+    pub created_at: Timestamp,
+    /// Oldest first.
+    pub shots: Vec<Shot>,
+}
+
+/// A screenshot held by a note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shot {
+    pub id: ShotId,
+    pub note: NoteId,
+    /// File name inside [`Store::shots_dir`].
+    pub file: String,
+    pub created_at: Timestamp,
+}
+
+/// The shortcuts that work in any app.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Hotkey {
+    CaptureArea,
+    CaptureScreen,
+    RemindSelection,
+}
+
+impl Hotkey {
+    pub const ALL: [Hotkey; 3] = [
+        Hotkey::CaptureArea,
+        Hotkey::CaptureScreen,
+        Hotkey::RemindSelection,
+    ];
+
+    /// The row name in the database. Never change one.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Hotkey::CaptureArea => "capture_area",
+            Hotkey::CaptureScreen => "capture_screen",
+            Hotkey::RemindSelection => "remind_selection",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Binding {
+    /// Never set, so the built-in keys apply.
+    Default,
+    /// Turned off by the user.
+    Cleared,
+    /// A GPUI keystroke such as `ctrl-shift-4`.
+    Keys(String),
 }
