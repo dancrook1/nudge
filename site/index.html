@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nudge: a small task list for your Mac</title>
+<meta name="description" content="A small, fast task list for macOS. End a task with a time and Nudge reminds you. Your coding agents can add to it through a local MCP server.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* The nd- tokens from nudge-logo.pen, the same values as crates/app/src/theme.rs. */
+  :root {
+    --nd-ground: #090909;
+    --nd-inset: #0d0d0d;
+    --nd-panel: #111111;
+    --nd-raised: #181818;
+    --nd-selected: #262626;
+    --nd-ink: #ffffff;
+    --nd-ink-code: #d8d8d8;
+    --nd-ink-soft: #858585;
+    --nd-ink-faint: #575757;
+    --nd-line: #212121;
+    --nd-line-strong: #2a2a2a;
+    --nd-late: #ff6166;
+    /* The lit corner of a panel: 3% white that stops hard at 30%, as in the pen file. */
+    --nd-sheen: linear-gradient(125deg, rgba(255, 255, 255, 0.03) 0%, rgba(255, 255, 255, 0.012) 30%, transparent 30.15%);
+    --nd-sans: "Inter", system-ui, sans-serif;
+    --nd-mono: "Geist Mono", ui-monospace, monospace;
+    --nd-radius-chip: 4px;
+    --nd-radius-control: 8px;
+    --nd-radius-panel: 12px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { background: var(--nd-ground); color: var(--nd-ink); font-family: var(--nd-sans); -webkit-font-smoothing: antialiased; }
+  body { font-size: 17px; line-height: 1.55; }
+  a { color: inherit; text-decoration: none; }
+  img { display: block; max-width: 100%; height: auto; }
+  code, kbd, .mono { font-family: var(--nd-mono); font-weight: 400; }
+
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 0 56px; }
+
+  /* Nav */
+  .nav { display: flex; align-items: center; justify-content: space-between; padding: 24px 0; }
+  .logo { display: inline-flex; align-items: center; gap: 6px; font-size: 22px; font-weight: 500; letter-spacing: -0.035em; }
+  .logo svg { width: 22px; height: 22px; }
+  .nav-links { display: flex; gap: 24px; font-size: 15px; color: var(--nd-ink-soft); }
+  .nav-links a:hover { color: var(--nd-ink); }
+
+  /* Pills: white primary, hairline ghost, bare link. Hover 85%, press 70%. */
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 14px 20px; border-radius: 9999px; font-size: 15px; font-weight: 500; line-height: 1; transition: opacity 100ms; }
+  .pill:hover { opacity: 0.85; }
+  .pill:active { opacity: 0.7; }
+  .pill:focus-visible { outline: 2px solid var(--nd-ink); outline-offset: 2px; }
+  .pill-primary { background: var(--nd-ink); color: var(--nd-ground); }
+  .pill-link { padding: 14px 4px; color: var(--nd-ink); }
+  .pill-link:hover { opacity: 1; color: var(--nd-ink-soft); }
+
+  /* Two-tone headings: the claim in white, the follow-up in grey. */
+  .claim, .follow { font-weight: 400; }
+  .follow { color: var(--nd-ink-soft); }
+  .h1 { font-size: 76px; line-height: 1.08; letter-spacing: -0.02em; }
+  .hero-h1 { font-size: 88px; }
+  .h2 { font-size: 40px; line-height: 1.2; letter-spacing: -0.01em; }
+  .label { font-family: var(--nd-mono); font-size: 13px; color: var(--nd-ink-soft); margin-bottom: 20px; }
+  .lead { font-size: 19px; color: var(--nd-ink-soft); max-width: 460px; }
+  .body { color: var(--nd-ink-soft); max-width: 480px; }
+  .body + .body { margin-top: 14px; }
+  .body strong { color: var(--nd-ink); font-weight: 500; }
+
+  /* Hero */
+  .hero { padding: 88px 0 120px; text-align: center; }
+  .hero .lead { margin: 28px auto 0; max-width: 560px; }
+  .hero .actions { justify-content: center; }
+  .hero .stage { margin-top: 72px; padding: 72px 40px 0; height: 640px; align-items: flex-start; overflow: hidden; }
+  .actions { display: flex; align-items: center; gap: 16px; margin-top: 36px; flex-wrap: wrap; }
+  .meta { margin-top: 24px; font-size: 13px; color: var(--nd-ink-soft); }
+
+  /* The product sits on a panel with the 125° sheen. */
+  .stage { background: var(--nd-sheen), var(--nd-panel); border: 1px solid var(--nd-line); border-radius: var(--nd-radius-panel); padding: 40px; display: flex; justify-content: center; align-items: center; }
+  .shot { filter: drop-shadow(0 24px 48px rgba(0, 0, 0, 0.55)); }
+
+  /* Feature sections */
+  section { border-top: 1px solid var(--nd-line); padding: 120px 0; }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 80px; align-items: center; }
+  .split.flip > :first-child { order: 2; }
+  .split > *, .head-row > * { min-width: 0; }
+  .copy .h2 { margin-bottom: 24px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; }
+  .chip { font-family: var(--nd-mono); font-size: 13px; color: var(--nd-ink-code); background: var(--nd-raised); border: 1px solid var(--nd-line-strong); border-radius: var(--nd-radius-control); padding: 6px 10px; }
+  kbd { font-size: 13px; color: var(--nd-ink-code); background: var(--nd-raised); border-radius: var(--nd-radius-chip); padding: 2px 6px; }
+
+  .code { margin-top: 28px; background: var(--nd-inset); border: 1px solid var(--nd-line); border-radius: var(--nd-radius-control); padding: 16px 18px; font-family: var(--nd-mono); font-size: 13px; line-height: 1.7; color: var(--nd-ink-code); overflow-x: auto; white-space: pre; }
+  .code .dim { color: var(--nd-ink-faint); }
+
+  .facts { margin-top: 28px; max-width: 480px; }
+  .fact { display: grid; grid-template-columns: 150px 1fr; gap: 16px; padding: 12px 0; border-top: 1px solid var(--nd-line); font-size: 14px; }
+  .fact code { font-size: 13px; color: var(--nd-ink-code); }
+  .fact span { color: var(--nd-ink-soft); }
+
+  /* From any app */
+  .head-row { display: grid; grid-template-columns: 1fr 1fr; gap: 80px; align-items: end; margin-bottom: 56px; }
+  .anyapp { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .anyapp .wide { grid-column: 1 / -1; }
+  .card { display: flex; flex-direction: column; background: var(--nd-sheen), var(--nd-panel); border: 1px solid var(--nd-line); border-radius: var(--nd-radius-panel); overflow: hidden; }
+  .card .pic { flex: 1; padding: 36px 36px 0; display: flex; justify-content: center; align-items: center; }
+  .card .cap { padding: 24px 36px 32px; }
+  .card .cap h3 { font-size: 17px; font-weight: 500; display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .card .cap p { font-size: 15px; color: var(--nd-ink-soft); }
+
+  /* Keys */
+  .keys { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--nd-line); border-left: 1px solid var(--nd-line); }
+  .key { padding: 24px; border-right: 1px solid var(--nd-line); border-bottom: 1px solid var(--nd-line); }
+  .key kbd { font-size: 14px; padding: 3px 8px; }
+  .key p { margin-top: 14px; font-size: 15px; }
+  .key span { display: block; font-size: 13px; color: var(--nd-ink-soft); }
+
+  /* Out on purpose */
+  .out { display: grid; grid-template-columns: 1fr 1fr; column-gap: 40px; }
+  .out li { list-style: none; padding: 14px 0; border-top: 1px solid var(--nd-line); font-size: 15px; display: flex; gap: 12px; }
+  .out li::before { content: "–"; color: var(--nd-ink-faint); font-family: var(--nd-mono); }
+  .catch { margin-top: 32px; padding: 18px 20px; border: 1px solid var(--nd-line-strong); border-radius: var(--nd-radius-control); font-size: 15px; color: var(--nd-ink-soft); }
+  .catch strong { color: var(--nd-ink); font-weight: 500; }
+
+  /* Closing */
+  .closing { text-align: center; padding: 140px 0 120px; }
+  .closing .h1 { font-size: 64px; }
+  .closing .body { margin: 28px auto 0; }
+  .closing .code { display: inline-block; text-align: left; margin-top: 24px; }
+  .closing .actions { justify-content: center; }
+
+  footer { border-top: 1px solid var(--nd-line); }
+  .foot { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 32px 0; font-size: 13px; color: var(--nd-ink-soft); }
+  .foot .logo { font-size: 18px; color: var(--nd-ink); }
+  .foot .logo svg { width: 18px; height: 18px; }
+  .foot nav { display: flex; gap: 24px; }
+  .foot a:hover { color: var(--nd-ink); }
+
+  @media (max-width: 1040px) {
+    .wrap { padding: 0 24px; }
+    .hero, .split, .head-row, .anyapp { grid-template-columns: 1fr; gap: 48px; }
+    .split.flip > :first-child { order: 0; }
+    .h1, .hero-h1 { font-size: 48px; }
+    .hero .stage { margin-top: 48px; padding: 32px 16px 0; height: auto; }
+    .closing .h1 { font-size: 44px; }
+    .h2 { font-size: 32px; }
+    section { padding: 88px 0; }
+    .keys { grid-template-columns: repeat(2, 1fr); }
+    .fact { grid-template-columns: 130px 1fr; }
+    .nav-links { display: none; }
+    .stage, .card .pic { padding: 24px 24px 0; }
+    .stage { padding-bottom: 24px; }
+  }
+  @media (max-width: 560px) {
+    .out { grid-template-columns: 1fr; }
+    .foot { flex-direction: column; align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="mark" viewBox="0 0 22 22"><path d="M2.75 5.25h11M8.25 10.75h11M2.75 16.25h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></symbol>
+</svg>
+
+<div class="wrap">
+  <header class="nav">
+    <a class="logo" href="#" aria-label="Nudge home"><svg><use href="#mark"/></svg>nudge</a>
+    <nav class="nav-links">
+      <a href="#quick-add">Quick add</a>
+      <a href="#agents">Agents</a>
+      <a href="#scope">What it won't do</a>
+    </nav>
+    <a class="pill pill-primary" href="https://github.com/dancrook1/nudge">Get it on GitHub ›</a>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div>
+        <h1 class="h1 hero-h1"><span class="claim">Remembered for you</span><br><span class="follow">Gently, at the right time</span></h1>
+        <p class="lead">Nudge is a small task list for your Mac. End a task with a time and a notification arrives when it's due. Your coding agents can add to it too.</p>
+        <div class="actions">
+          <a class="pill pill-primary" href="#install">Build it in one command ›</a>
+          <a class="pill pill-link" href="#agents">How agents use it →</a>
+        </div>
+        <p class="meta">macOS 13 or later · No account · Nothing leaves your Mac</p>
+      </div>
+      <div class="stage">
+        <img class="shot" src="shots/list.png" width="600" height="664" alt="The Nudge window. Tasks sorted into Now, Today, Later, Anytime and Done today. One overdue task shows its time in red, and two tasks carry the name of the agent that added them.">
+      </div>
+    </div>
+  </main>
+</div>
+
+<section id="quick-add">
+  <div class="wrap split">
+    <div class="copy">
+      <p class="label">01 · quick add</p>
+      <h2 class="h2"><span class="claim">Type it the way you'd say it</span><br><span class="follow">End it with a time</span></h2>
+      <p class="body">Nudge reads the time off the end of what you type and shows it before you press return. There's no date picker.</p>
+      <div class="chips">
+        <span class="chip">in 30m</span><span class="chip">3pm</span><span class="chip">tomorrow 9am</span><span class="chip">fri 2pm</span>
+      </div>
+      <p class="body" style="margin-top:28px"><kbd>⌘⏎</kbd> adds the task and opens it, so you can list its steps.</p>
+    </div>
+    <div class="stage">
+      <img class="shot" src="shots/quickadd.png" width="600" height="664" loading="lazy" alt="Typing 'Book the car in for its MOT fri 2pm' into quick add. The words 'fri 2pm' turn grey and a chip on the right reads Fri 2pm.">
+    </div>
+  </div>
+</section>
+
+<section id="reminders">
+  <div class="wrap split flip">
+    <div class="copy">
+      <p class="label">02 · reminders</p>
+      <h2 class="h2"><span class="claim">A nudge when it's due</span><br><span class="follow">Tick it off or snooze it</span></h2>
+      <p class="body">Each reminder arrives as a macOS notification with Done and Snooze 15m on it. Miss one and it waits under Now, its time in red, until you deal with it.</p>
+      <p class="body">In the list, press <kbd>s</kbd> and pick 15m, 1h, 3h or tomorrow. Press <kbd>t</kbd> to type any other time.</p>
+    </div>
+    <div class="stage">
+      <img class="shot" src="shots/snooze.png" width="600" height="664" loading="lazy" alt="An overdue task, 'Reply to Sam about the invoice', with snooze options below it: 15m, 1h, 3h, Tomorrow and type a time.">
+    </div>
+  </div>
+</section>
+
+<section id="agents">
+  <div class="wrap split">
+    <div class="copy">
+      <p class="label">03 · agents</p>
+      <h2 class="h2"><span class="claim">Your agents can add to it</span><br><span class="follow">Through a local MCP server</span></h2>
+      <p class="body">Ask Claude Code or Codex to remind you about something and it lands in the same list, tagged with the agent that added it. Agents can break a task into steps, move its time and tick things off.</p>
+      <p class="body"><strong>They can't delete anything.</strong> That stays with you.</p>
+      <div class="code"><span class="dim">$</span> claude mcp add --scope user nudge -- \
+    "$PWD/target/Nudge.app/Contents/MacOS/nudge-mcp"</div>
+      <div class="facts">
+        <div class="fact"><code>add_task</code><span>Title, notes, a time and steps</span></div>
+        <div class="fact"><code>list_tasks</code><span>Open tasks, soonest first</span></div>
+        <div class="fact"><code>update_task</code><span>New title, notes, time or steps</span></div>
+        <div class="fact"><code>complete_task</code><span>Marks it done</span></div>
+        <div class="fact"><code>complete_step</code><span>Ticks off one step</span></div>
+      </div>
+    </div>
+    <div class="stage">
+      <img class="shot" src="shots/steps.png" width="600" height="664" loading="lazy" alt="A task added by claude-code, 'Check the staging deploy went out', open to show its note and three steps, one ticked.">
+    </div>
+  </div>
+</section>
+
+<section id="any-app">
+  <div class="wrap">
+    <div class="head-row">
+      <div>
+        <p class="label">04 · from any app</p>
+        <h2 class="h2"><span class="claim">Catch it wherever you are</span><br><span class="follow">Three shortcuts, any app</span></h2>
+      </div>
+      <p class="body">Nudge doesn't need to be in front. Change the keys or turn them off in Settings. They need Screen Recording for captures and Accessibility to copy your selection.</p>
+    </div>
+    <div class="anyapp">
+      <div class="card wide">
+        <div class="pic"><img class="shot" src="shots/remind.png" width="520" height="180" loading="lazy" alt="The remind popup. It quotes the selected sentence, 'Can you send the signed contract over before Thursday's call?', with 'thu 9am' typed in and a Thu 9am chip."></div>
+        <div class="cap"><h3><kbd>⌃⇧R</kbd> Remind me about this</h3><p>Select text anywhere, press it, pick a time. The text becomes a task.</p></div>
+      </div>
+      <div class="card">
+        <div class="pic"><img class="shot" src="shots/note-open.png" width="460" height="509" loading="lazy" alt="A note titled Screenshot 21:05 holding a captured terminal with a failing test, and a line of text above it."></div>
+        <div class="cap"><h3><kbd>⌃⇧4</kbd> Capture into a note</h3><p>Draw a box and the capture lands in a new note. <kbd>⌃⇧3</kbd> takes the whole display. Press <kbd>⌘R</kbd> on a note to turn it into a task.</p></div>
+      </div>
+      <div class="card">
+        <div class="pic"><img class="shot" src="shots/settings.png" width="460" height="437" loading="lazy" alt="The Settings window: three shortcuts with their keys, and the Screen Recording and Accessibility permissions, both allowed."></div>
+        <div class="cap"><h3>One settings window</h3><p>Three shortcuts and the two permissions they need. That's every setting.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="keys">
+  <div class="wrap">
+    <div class="head-row">
+      <div>
+        <p class="label">05 · keys</p>
+        <h2 class="h2"><span class="claim">Built for the keyboard</span><br><span class="follow">With every key on screen</span></h2>
+      </div>
+      <p class="body">Every action has a key, and the bar at the bottom of the window changes with what you're doing. Press <kbd>?</kbd> to see all of them.</p>
+    </div>
+    <div class="keys">
+      <div class="key"><kbd>⌘N</kbd><p>Quick add<span>From anywhere in the window</span></p></div>
+      <div class="key"><kbd>j k</kbd><p>Move<span>Arrow keys work too</span></p></div>
+      <div class="key"><kbd>x</kbd><p>Done<span>Press again to undo</span></p></div>
+      <div class="key"><kbd>s</kbd><p>Snooze<span>1 to 4 for presets</span></p></div>
+      <div class="key"><kbd>⏎</kbd><p>Edit<span>A time at the end reschedules</span></p></div>
+      <div class="key"><kbd>⌘⏎</kbd><p>Steps<span>Open or close a task</span></p></div>
+      <div class="key"><kbd>⌘⌫</kbd><p>Delete<span>⌘Z brings it back for 10s</span></p></div>
+      <div class="key"><kbd>⌘1 ⌘2</kbd><p>Tasks or notes<span>Two tabs, nothing else</span></p></div>
+    </div>
+  </div>
+</section>
+
+<section id="scope">
+  <div class="wrap split">
+    <div class="copy">
+      <p class="label">06 · scope</p>
+      <h2 class="h2"><span class="claim">Small on purpose</span><br><span class="follow">Here's what it won't do</span></h2>
+      <p class="body">Nudge holds a short list, lets agents add to it and reminds you at the right time. A new idea has to replace something of similar weight to get in.</p>
+    </div>
+    <div>
+      <ul class="out">
+        <li>Accounts, sync or sharing</li>
+        <li>Projects, tags or priorities</li>
+        <li>Recurring tasks</li>
+        <li>Calendar views</li>
+        <li>Rich text in notes</li>
+        <li>Agents deleting your tasks</li>
+      </ul>
+      <p class="catch"><strong>One catch.</strong> Reminders only fire while Nudge is running. Closing the window keeps it running, and <kbd>⌘Q</kbd> stops it. Add it to your login items and forget about it.</p>
+    </div>
+  </div>
+</section>
+
+<section id="install" class="closing">
+  <div class="wrap">
+    <h2 class="h1"><span class="claim">Put it in nudge</span><br><span class="follow">and stop holding it in your head</span></h2>
+    <p class="body">There's no signed download yet. It builds from source with one script.</p>
+    <div class="code"><span class="dim">$</span> git clone https://github.com/dancrook1/nudge
+<span class="dim">$</span> cd nudge &amp;&amp; ./scripts/bundle.sh
+<span class="dim">$</span> open target/Nudge.app</div>
+    <div class="actions">
+      <a class="pill pill-primary" href="https://github.com/dancrook1/nudge">View on GitHub ›</a>
+      <a class="pill pill-link" href="https://github.com/dancrook1/nudge#readme">Read the README →</a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap foot">
+    <a class="logo" href="#" aria-label="Nudge home"><svg><use href="#mark"/></svg>nudge</a>
+    <span>Rust, GPUI and SQLite. Your list is one file on your Mac.</span>
+    <nav><a href="https://github.com/dancrook1/nudge">GitHub</a><a href="https://github.com/dancrook1/nudge#readme">README</a></nav>
+  </div>
+</footer>
+
+</body>
+</html>
