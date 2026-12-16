@@ -1,0 +1,29 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-15T22:40:13.560Z",
+        "reason": "Nudge design system font: the app bundles Inter (assets/fonts) and nudge-logo.pen sets nd-font-sans to Inter"
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist mono",
+        "createdAt": "2026-12-15T22:40:13.575Z",
+        "reason": "Nudge design system mono: the app bundles Geist Mono for times and keys, nd-font-mono in nudge-logo.pen"
+      },
+      {
+        "rule": "oversized-h1",
+        "value": "*",
+        "files": [
+          "site/index.html"
+        ],
+        "createdAt": "2026-12-15T22:40:13.590Z",
+        "reason": "Two short lines (18 and 25 chars) at 88px, below the 96px the design system header uses for the same claim; lead, buttons and the product shot still sit above the fold at 1440x900"
+      }
+    ]
+  }
+}
