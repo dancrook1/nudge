@@ -19,7 +19,7 @@
         "rule": "oversized-h1",
         "value": "*",
         "files": [
-          "site/index.html"
+          "site/src/app/page.tsx"
         ],
         "createdAt": "2026-12-15T22:40:13.590Z",
         "reason": "Two short lines (18 and 25 chars) at 88px, below the 96px the design system header uses for the same claim; lead, buttons and the product shot still sit above the fold at 1440x900"

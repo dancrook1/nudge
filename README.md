@@ -112,8 +112,27 @@ keeps its files until the next launch, so ⌘Z can bring them back.
 - `crates/core` holds the task model, the SQLite store and the time grammar. The app and the MCP server share it.
 - `crates/mcp` is the stdio MCP server.
 - `crates/app` is the GPUI app. `input.rs` is a port of GPUI's text input example.
+- `site` is the landing page, a Next.js app. Its hero runs a working copy of
+  the window in the browser. `site/src/components/demo/when.ts` ports
+  `crates/core/src/when.rs`, and its tests are the Rust ones, so change both
+  together.
 
 The app and the MCP server never talk directly. Both write the same SQLite
 file. The app polls SQLite's `data_version` once a second to see agent writes.
 It fires reminders with a single `UPDATE … RETURNING`, so a reminder can't fire
 twice.
+
+## Site
+
+```sh
+cd site
+pnpm install
+pnpm dev        # http://localhost:3000
+pnpm test       # time grammar and the demo's model
+pnpm preview    # the Cloudflare build, served locally by wrangler
+pnpm deploy     # builds with OpenNext and deploys the nudge-site Worker
+```
+
+It deploys to Cloudflare Workers through OpenNext, like the other sites. With
+Workers Builds, set the root directory to `site` and the build watch path to
+`site/*`, so commits that only touch the Rust app don't redeploy it.
