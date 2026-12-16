@@ -104,13 +104,10 @@ function LiveDemo() {
 
 function Helpers({ onTry, onRemindSoon }: { onTry?: (text: string) => void; onRemindSoon?: () => void }) {
   return (
-    <>
-      <p className="caption">This is the app, running in your browser. Click in and press n, or try j k x s.</p>
-      <div className="tries">
-        <span className="caption">Try</span>
-        {TRY.map((text) => <button key={text} className="try" disabled={!onTry} onClick={() => onTry?.(text)}>{text}</button>)}
-        <button className="try" disabled={!onRemindSoon} onClick={onRemindSoon}>A reminder in 5s</button>
-      </div>
-    </>
+    <div className="tries">
+      <span className="caption">Try</span>
+      {TRY.map((text) => <button key={text} className="try" disabled={!onTry} onClick={() => onTry?.(text)}>{text}</button>)}
+      <button className="try" disabled={!onRemindSoon} onClick={onRemindSoon}>A reminder in 5s</button>
+    </div>
   );
 }
