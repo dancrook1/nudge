@@ -40,6 +40,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Ad-hoc signature: enough for local notifications, not for distribution.
-codesign --force --sign - "$app/Contents/MacOS/nudge-mcp" "$app"
+# macOS keys Accessibility and Screen Recording grants to the signature. An
+# ad-hoc one is a hash of this exact build, so every rebuild loses the grants.
+# A real certificate keeps them. NUDGE_SIGN_IDENTITY overrides; "-" is ad-hoc.
+identity=${NUDGE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning |
+  sed -nE 's/.*"((Developer ID Application|Apple Development): .*)"/\1/p' | head -1)}
+codesign --force --sign "${identity:--}" "$app/Contents/MacOS/nudge-mcp" "$app"
 echo "$app"

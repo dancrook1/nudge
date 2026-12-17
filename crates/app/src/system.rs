@@ -191,14 +191,39 @@ pub enum Pane {
     Accessibility,
 }
 
+/// Asks for the permission, then opens its pane. macOS lists an app in these
+/// panes only once it has asked, and its + button won't add one by hand.
 pub fn open_privacy_pane(pane: Pane) {
     let anchor = match pane {
-        Pane::ScreenRecording => "Privacy_ScreenCapture",
-        Pane::Accessibility => "Privacy_Accessibility",
+        Pane::ScreenRecording => {
+            if !screen_recording_allowed() {
+                list_for_screen_recording();
+            }
+            "Privacy_ScreenCapture"
+        }
+        Pane::Accessibility => {
+            ask_accessibility();
+            "Privacy_Accessibility"
+        }
     };
     open(&format!(
         "x-apple.systempreferences:com.apple.preference.security?{anchor}"
     ));
+}
+
+/// macOS never prompts for Screen Recording and `CGRequestScreenCaptureAccess`
+/// doesn't list the app. A refused capture does, so make one and discard it.
+/// Refusal is immediate, so this barely blocks.
+fn list_for_screen_recording() {
+    let probe = std::env::temp_dir().join("nudge-screen-recording-probe.png");
+    if let Err(e) = Command::new("/usr/sbin/screencapture")
+        .arg("-x")
+        .arg(&probe)
+        .status()
+    {
+        eprintln!("nudge: screencapture failed: {e}");
+    }
+    std::fs::remove_file(&probe).ok();
 }
 
 /// Opens a file in its default app, Preview for screenshots.
