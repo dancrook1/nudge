@@ -11,7 +11,7 @@ const AGENT_AFTER_MS = 2_500;
 const noSubscribe = () => () => {};
 
 /**
- * The hero's stage with the live window on it. The server renders the screenshot, which shows the
+ * The live window in the hero. The server renders the screenshot, which shows the
  * same list, so the page reads the same before the script runs and without it.
  */
 export function HeroDemo() {
@@ -21,7 +21,7 @@ export function HeroDemo() {
 
 function Fallback() {
   return (
-    <div className="stage">
+    <div className="demo">
       {/* eslint-disable-next-line @next/next/no-img-element -- same size as the window it stands in for */}
       <img
         className="shot"
@@ -37,7 +37,7 @@ function Fallback() {
 
 function LiveDemo() {
   const [state, dispatch] = useReducer(reducer, null, () => initialState(new Date()));
-  const stage = useRef<HTMLDivElement>(null);
+  const demo = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const timer = setInterval(() => dispatch({ type: "tick", now: new Date() }), 1000);
@@ -46,7 +46,7 @@ function LiveDemo() {
 
   // One agent task arrives on its own, the first time the window is in view.
   useEffect(() => {
-    const el = stage.current;
+    const el = demo.current;
     if (!el) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const seen = new IntersectionObserver(([entry]) => {
@@ -73,7 +73,7 @@ function LiveDemo() {
   }, [bannerIds]);
 
   return (
-    <div ref={stage} className="stage">
+    <div ref={demo} className="demo">
       <div className="nd-banners" aria-live="polite">
         {state.banners.map((b) => (
           <div className="nd-banner" key={b.id} role="status">
