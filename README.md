@@ -95,9 +95,10 @@ Change or turn them off in Settings (⌘,). They need two macOS permissions:
 - Accessibility, so Nudge can copy your selection. Without it Nudge uses
   whatever is already on the clipboard.
 
-The bundle is signed ad hoc, so macOS forgets both permissions each time you
-rebuild. After `./scripts/bundle.sh`, allow them again in System Settings,
-under Privacy & Security.
+`./scripts/bundle.sh` signs with the first Developer ID Application or Apple
+Development certificate in your keychain, so the permissions survive
+rebuilds. Set `NUDGE_SIGN_IDENTITY` to pick another. With no certificate it
+signs ad hoc, and macOS forgets both permissions each time you rebuild.
 
 ## Data
 
