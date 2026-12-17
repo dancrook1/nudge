@@ -36,6 +36,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <!-- Reminders stay on screen until dismissed. Only read the first time macOS sees the app. -->
+  <key>NSUserNotificationAlertStyle</key><string>alert</string>
 </dict>
 </plist>
 PLIST
