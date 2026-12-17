@@ -59,8 +59,16 @@ code, kbd, .mono { font-family: var(--nd-mono); font-weight: 400; }
 .body + .body { margin-top: 14px; }
 .body strong { color: var(--nd-ink); font-weight: 500; }
 
+/* Masthead: nav and hero over the ASCII field, which fades in once drawn. */
+.masthead { position: relative; isolation: isolate; }
+.masthead > .wrap { position: relative; }
+.masthead-field { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity 800ms; }
+.masthead-field[data-ready] { opacity: 1; }
+
 /* Hero */
 .hero { padding: 88px 0 120px; text-align: center; }
+/* Shrink to the copy so data-calm measures the text, not the full row. */
+.hero-copy { width: fit-content; max-width: 100%; margin: 0 auto; }
 .hero .lead { margin: 28px auto 0; max-width: 560px; }
 .hero .actions { justify-content: center; }
 /* The live window sits straight on the page, at the app's own size. */

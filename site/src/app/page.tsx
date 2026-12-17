@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { AsciiMasthead } from "@/components/ascii-field/ascii-masthead";
 import { HeroDemo } from "@/components/demo/hero-demo";
 
 const REPO = "https://github.com/dancrook1/nudge";
@@ -56,35 +57,37 @@ export default function Home() {
         </symbol>
       </svg>
 
-      <div className="wrap">
-        <header className="nav">
-          <Logo size={22} />
-          <nav className="nav-links">
-            <a href="#quick-add">Quick add</a>
-            <a href="#agents">Agents</a>
-            <a href="#scope">What it won&apos;t do</a>
-          </nav>
-          <a className="pill pill-primary" href={REPO}>Get it on GitHub ›</a>
-        </header>
+      <AsciiMasthead>
+        <div className="wrap">
+          <header className="nav">
+            <Logo size={22} />
+            <nav className="nav-links">
+              <a href="#quick-add">Quick add</a>
+              <a href="#agents">Agents</a>
+              <a href="#scope">What it won&apos;t do</a>
+            </nav>
+            <a className="pill pill-primary" href={REPO}>Get it on GitHub ›</a>
+          </header>
 
-        <main>
-          <div className="hero">
-            <div>
-              <h1 className="h1 hero-h1">Write it down.<br />Nudge will remember.</h1>
-              <p className="lead">
-                A small to-do list that lives on your Mac. Type &quot;renew the domain fri 10am&quot; and it reminds you on Friday at 10.
-                <br />Claude Code and Codex can add to it too.
-              </p>
-              <div className="actions">
-                <a className="pill pill-primary" href="#install">Build it from source ›</a>
-                <a className="pill pill-link" href="#agents">How agents use it →</a>
+          <main>
+            <div className="hero">
+              <div className="hero-copy" data-calm>
+                <h1 className="h1 hero-h1">Write it down.<br />Nudge will remember.</h1>
+                <p className="lead">
+                  A small to-do list that lives on your Mac. Type &quot;renew the domain fri 10am&quot; and it reminds you on Friday at 10.
+                  <br />Claude Code and Codex can add to it too.
+                </p>
+                <div className="actions">
+                  <a className="pill pill-primary" href="#install">Build it from source ›</a>
+                  <a className="pill pill-link" href="#agents">How agents use it →</a>
+                </div>
+                <p className="meta">macOS 13 or later · No account · Nothing leaves your Mac</p>
               </div>
-              <p className="meta">macOS 13 or later · No account · Nothing leaves your Mac</p>
+              <HeroDemo />
             </div>
-            <HeroDemo />
-          </div>
-        </main>
-      </div>
+          </main>
+        </div>
+      </AsciiMasthead>
 
       <section id="quick-add">
         <div className="wrap split">
