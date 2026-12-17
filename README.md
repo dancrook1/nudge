@@ -20,6 +20,11 @@ Reminders only fire while Nudge is running. Closing the window keeps it
 running. Press ⌘Q to quit. To start it at login, add it in System Settings,
 under General > Login Items.
 
+Reminders stay on screen until you dismiss them and play your alert sound.
+macOS only applies that default the first time it sees the app. If Nudge was
+installed before, set its alert style to Alerts in System Settings, under
+Notifications > Nudge.
+
 The project pins Rust 1.100.1 in `rust-toolchain.toml`. rustup installs it on
 first build.
 

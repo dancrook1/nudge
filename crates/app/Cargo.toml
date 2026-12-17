@@ -13,11 +13,11 @@ gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders"] }
 unicode-segmentation = "1.14.0"
 
-# Asks for notification permission at launch. GPUI already builds these.
+# Posts reminders with a sound, which GPUI cannot. GPUI already builds these.
 block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSData", "NSDictionary", "NSError", "NSString", "NSValue"] }
-objc2-user-notifications = { version = "0.3", features = ["UNUserNotificationCenter", "block2"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSData", "NSDictionary", "NSError", "NSSet", "NSString", "NSValue"] }
+objc2-user-notifications = { version = "0.3", features = ["UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter", "block2"] }
 
 # Global shortcuts, screen captures and copying the selection. GPUI already
 # builds the objc2 crates; global-hotkey shares their versions.
