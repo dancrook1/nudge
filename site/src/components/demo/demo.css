@@ -101,7 +101,7 @@
 .nd-remind .nd-chips { padding: 0; }
 .nd-remind .nd-footer { margin: 0 -12px; border-top: 1px solid var(--nd-line); }
 
-/* A macOS-style banner in the corner of the stage. */
+/* A macOS-style banner in the top corner of the hero demo. */
 .nd-banners { position: absolute; z-index: 2; top: 16px; right: 16px; width: 344px; max-width: calc(100% - 32px); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .nd-banner { pointer-events: auto; display: flex; gap: 10px; align-items: flex-start; padding: 12px; border-radius: 16px; background: rgba(40, 40, 40, 0.78); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); border: 1px solid rgba(255, 255, 255, 0.08); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); font-size: 13px; line-height: 1.35; text-align: left; animation: nd-slide 320ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 @keyframes nd-slide { from { opacity: 0; transform: translateX(40px); } }

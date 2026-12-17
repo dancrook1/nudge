@@ -50,7 +50,7 @@ code, kbd, .mono { font-family: var(--nd-mono); font-weight: 400; }
 /* Two-tone headings: the claim in white, the follow-up in grey. */
 .claim, .follow { font-weight: 400; }
 .follow { color: var(--nd-ink-soft); }
-.h1 { font-size: 76px; line-height: 1.08; letter-spacing: -0.02em; }
+.h1 { font-weight: 400; font-size: 76px; line-height: 1.08; letter-spacing: -0.02em; }
 .hero-h1 { font-size: 88px; }
 .h2 { font-size: 40px; line-height: 1.2; letter-spacing: -0.01em; }
 .label { font-family: var(--nd-mono); font-size: 13px; color: var(--nd-ink-soft); margin-bottom: 20px; }
@@ -63,7 +63,8 @@ code, kbd, .mono { font-family: var(--nd-mono); font-weight: 400; }
 .hero { padding: 88px 0 120px; text-align: center; }
 .hero .lead { margin: 28px auto 0; max-width: 560px; }
 .hero .actions { justify-content: center; }
-.hero .stage { position: relative; margin-top: 72px; padding: 56px 40px 40px; flex-direction: column; gap: 20px; }
+/* The live window sits straight on the page, at the app's own size. */
+.hero .demo { position: relative; margin-top: 72px; display: flex; flex-direction: column; align-items: center; gap: 20px; }
 .hero .tries { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; }
 .hero .caption { font-family: var(--nd-mono); font-size: 13px; color: var(--nd-ink-soft); }
 .hero .try { font: 12px var(--nd-mono); color: var(--nd-ink-code); background: var(--nd-raised); border: 1px solid var(--nd-line-strong); border-radius: var(--nd-radius-control); padding: 5px 9px; cursor: pointer; }
@@ -137,7 +138,7 @@ footer { border-top: 1px solid var(--nd-line); }
   .hero, .split, .head-row, .anyapp { grid-template-columns: 1fr; gap: 48px; }
   .split.flip > :first-child { order: 0; }
   .h1, .hero-h1 { font-size: 48px; }
-  .hero .stage { margin-top: 48px; padding: 16px 12px 20px; }
+  .hero .demo { margin-top: 48px; }
   .closing .h1 { font-size: 44px; }
   .h2 { font-size: 32px; }
   section { padding: 88px 0; }

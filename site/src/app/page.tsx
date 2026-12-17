@@ -70,12 +70,13 @@ export default function Home() {
         <main>
           <div className="hero">
             <div>
-              <Heading as="h1" className="h1 hero-h1" claim="Remembered for you" follow="Gently, at the right time" />
+              <h1 className="h1 hero-h1">Write it down.<br />Nudge will remember.</h1>
               <p className="lead">
-                Nudge is a small task list for your Mac. End a task with a time and a notification arrives when it&apos;s due. Your coding agents can add to it too.
+                A small to-do list that lives on your Mac. Type &quot;renew the domain fri 10am&quot; and it reminds you on Friday at 10.
+                <br />Claude Code and Codex can add to it too.
               </p>
               <div className="actions">
-                <a className="pill pill-primary" href="#install">Build it in one command ›</a>
+                <a className="pill pill-primary" href="#install">Build it from source ›</a>
                 <a className="pill pill-link" href="#agents">How agents use it →</a>
               </div>
               <p className="meta">macOS 13 or later · No account · Nothing leaves your Mac</p>
