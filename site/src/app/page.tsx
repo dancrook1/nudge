@@ -57,7 +57,7 @@ export default function Home() {
         </symbol>
       </svg>
 
-      <AsciiMasthead>
+      <div className="nav-dock">
         <div className="wrap">
           <header className="nav">
             <Logo size={22} />
@@ -68,7 +68,11 @@ export default function Home() {
             </nav>
             <a className="pill pill-primary" href={REPO}>Get it on GitHub ›</a>
           </header>
+        </div>
+      </div>
 
+      <AsciiMasthead>
+        <div className="wrap">
           <main>
             <div className="hero">
               <div className="hero-copy" data-calm>
